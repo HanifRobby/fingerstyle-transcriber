@@ -156,8 +156,8 @@ def explain_failure(song, options):
     )
     with worker_pool() as pool:
         blocked = list(pool.map(partial(blocked_option, song), options))
-    events, (tuning, capo, transpose) = min(
-        zip(blocked, options, strict=True), key=lambda pair: len(pair[0])
+    (cause, events), (tuning, capo, transpose) = min(
+        zip(blocked, options, strict=True), key=lambda pair: len(pair[0][1])
     )
     pitches = [note.pitch for note in song.melody]
     bar, beat = bar_and_beat(song, events[0].step)
@@ -169,7 +169,7 @@ def explain_failure(song, options):
         f"The melody goes from {lowest} to {highest}, {max(pitches) - min(pitches)} semitones; "
         f"the highest note of the guitar is {top.nameWithOctave}.\n"
         f"The closest option is {TUNING_NAMES[tuning]}, capo {capo}, transpose {transpose:+d}: "
-        f"no fingering for {len(events)} moment(s), the first at bar {bar} beat {beat:g}.\n"
+        f"{cause} at {len(events)} moment(s), the first at bar {bar} beat {beat:g}.\n"
         "Check the octave of the melody with fingerstyle_transcriber.compare and correct it with "
         "--vocal-octaves or --instrumental-octaves, or arrange a part with --bars."
     )

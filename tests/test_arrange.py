@@ -1,10 +1,17 @@
+from concurrent.futures import ThreadPoolExecutor
 from xml.etree import ElementTree
 
 import guitarpro
 import pretty_midi
 import pytest
 
-from fingerstyle_transcriber.arrange import check_meter, octave_hint, pickup_start, read_song
+from fingerstyle_transcriber.arrange import (
+    check_meter,
+    explain_failure,
+    octave_hint,
+    pickup_start,
+    read_song,
+)
 from fingerstyle_transcriber.arrangement import (
     BASS,
     NO_CHORD,
@@ -13,9 +20,8 @@ from fingerstyle_transcriber.arrangement import (
     MelodyNote,
     Song,
     arrange,
-    blocked_events,
 )
-from fingerstyle_transcriber.fretboard import Guitar
+from fingerstyle_transcriber.fretboard import STANDARD_TUNING, Guitar
 from fingerstyle_transcriber.notation import Key, Sheet, expected_notes
 from fingerstyle_transcriber.playability import bar_and_beat, find_violations, missing_melody
 from fingerstyle_transcriber.tab_export import (
@@ -151,12 +157,24 @@ def test_a_line_that_alone_goes_high_is_named(vocal, instrumental, line):
     assert octave_hint(arrangement, {}, highest=20) is None
 
 
-def test_the_moment_without_a_fingering_is_found():
-    melody = (MelodyNote(0, 4, 64), MelodyNote(4, 8, 90))
-    chord = Chord(0, 16, 0, "maj", frozenset((0, 4, 7)), 0)
-    song = Song(melody, (chord,), 16, 90)
+@pytest.mark.parametrize(
+    ("notes", "failure"),
+    [
+        (((0, 4, 64), (4, 8, 90)), "no fingering at 2 moment(s), the first at bar 1 beat 2."),
+        (
+            ((0, 1, 41), (1, 2, 83)),
+            "the hand cannot move fast enough at 1 moment(s), the first at bar 1 beat 1.25.",
+        ),
+    ],
+)
+def test_a_failed_search_names_the_moment_and_the_cause(monkeypatch, notes, failure):
+    monkeypatch.setattr(
+        "fingerstyle_transcriber.arrange.worker_pool", lambda: ThreadPoolExecutor(1)
+    )
+    chord = Chord(0, 16, 0, NO_CHORD, frozenset(), 0)
+    song = Song(tuple(MelodyNote(*note) for note in notes), (chord,), 16, 90)
 
-    assert [event.step for event in blocked_events(song, Guitar(), ArrangerSettings())] == [4, 6]
+    assert failure in explain_failure(song, [(STANDARD_TUNING, 0, 0)])
 
 
 def test_the_last_chord_lasts_until_the_end_of_the_last_bar(transcription):

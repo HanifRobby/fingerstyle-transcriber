@@ -20,6 +20,9 @@ STEPS_PER_BEAT = 4
 STEPS_PER_EIGHTH = 2
 MELODY, BASS, INNER = "melody", "bass", "inner"
 NO_CHORD = "N"
+NO_FINGERING = "no fingering"
+SHIFT_TOO_FAST = "the hand cannot move fast enough"
+UNHURRIED_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -478,16 +481,18 @@ def blocked_events(song, guitar, settings):
     events, columns = list_candidates(song, guitar, settings)
     blocked = [event for event, column in zip(events, columns, strict=True) if not column.grips]
     if blocked:
-        return blocked
+        return NO_FINGERING, blocked
 
     totals = columns[0].costs
     for before, after in pairwise(columns):
         seconds = song.seconds(after.event.step - before.event.step)
         paths = totals[:, None] + transition_costs(before, after, seconds, settings)
+        if not np.isfinite(paths).any():
+            unhurried = transition_costs(before, after, UNHURRIED_SECONDS, settings)
+            is_too_fast = np.isfinite(totals[:, None] + unhurried).any()
+            return SHIFT_TOO_FAST if is_too_fast else NO_FINGERING, [after.event]
         totals = paths.min(axis=0) + after.costs
-        if not np.isfinite(totals).any():
-            return [after.event]
-    return []
+    return None, []
 
 
 def find_grips(song, guitar, settings):
