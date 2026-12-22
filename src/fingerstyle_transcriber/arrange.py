@@ -154,8 +154,11 @@ def blocked_option(song, option):
 
 
 def explain_failure(song, options):
+    options = list(
+        {transpose: (*rest, transpose) for *rest, transpose in reversed(options)}.values()
+    )
     with ProcessPoolExecutor(WORKERS) as pool:
-        blocked = list(pool.map(partial(blocked_option, song), options, chunksize=4))
+        blocked = list(pool.map(partial(blocked_option, song), options))
     events, (tuning, capo, transpose) = min(
         zip(blocked, options, strict=True), key=lambda pair: len(pair[0])
     )
