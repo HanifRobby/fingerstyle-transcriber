@@ -13,6 +13,7 @@ from mir_eval import chord as chord_labels
 from music21 import pitch
 
 from fingerstyle_transcriber.arrangement import (
+    MELODY,
     NO_CHORD,
     STEPS_PER_BEAT,
     ArrangerSettings,
@@ -42,6 +43,9 @@ CAPOS = range(8)
 TRANSPOSITIONS = range(-7, 13)
 SLOW_SPEED = 0.6
 WORKERS = 6
+WRITTEN_OPTIONS = 5
+HIGH_FRET = 10
+LOWEST_OCTAVES = -2
 
 
 def read_song(folder, first_bar=1, last_bar=None):
@@ -212,6 +216,37 @@ def recorded_notes(arrangement, grid):
     ]
 
 
+def read_octaves(transcription):
+    source = transcription / "corrections.json"
+    if not source.is_file():
+        return {}
+    report = json.loads(source.read_text(encoding="utf-8"))
+    return {
+        line: max((phrase["octaves"] for phrase in report[line]["phrases"]), default=0)
+        for line in ("vocal", "instrumental")
+    }
+
+
+def octave_hint(arrangement, octaves, highest=HIGH_FRET):
+    lines = {note.start: note.line for note in arrangement.song.melody}
+    frets = {}
+    for note in arrangement.notes:
+        if note.role == MELODY:
+            line = lines[note.start]
+            frets[line] = max(note.fret, frets.get(line, 0))
+    high = [line for line, fret in frets.items() if fret >= highest]
+    if len(high) != 1 or len(frets) != 2 or octaves.get(high[0], 0) <= LOWEST_OCTAVES:
+        return None
+
+    line = high[0]
+    other = min(frets.values())
+    return (
+        f"only the {line} line goes up to fret {frets[line]}, the rest of the melody stays below "
+        f"fret {other + 1}; for an easier tab transcribe again with "
+        f"--score-only --{line}-octaves {octaves.get(line, 0) - 1} and arrange again"
+    )
+
+
 def write_recording(choice, transcription, folder):
     arrangement, (_, _, transpose) = choice
     grid = BeatGrid(read_rows(transcription / "notation/song_beats.txt"))
@@ -284,19 +319,23 @@ def run(args):
     if not ranking:
         raise ValueError(explain_failure(song, options))
 
+    best = ranking[:WRITTEN_OPTIONS]
     sheets = [
         Sheet(args.title, a.guitar, tuple(key.transposed(option[2]) for key in keys), sections)
-        for a, option in ranking
+        for a, option in best
     ]
     print(f"{len(ranking)} of {len(options)} options can be played")
     export(ranking[0][0], sheets[0], args.output)
     write_recording(ranking[0], args.transcription, args.output)
-    summaries = [describe(*pair, sheet) for pair, sheet in zip(ranking, sheets, strict=True)]
+    summaries = [describe(*pair, sheet) for pair, sheet in zip(best, sheets, strict=True)]
     numbers = args.output / "numbers.json"
     numbers.write_text(json.dumps(summaries, indent=2), encoding="utf-8")
 
     for summary in summaries[:3]:
         print("{tuning}, capo {capo}, {shapes}, cost {cost}".format(**summary))
+    hint = octave_hint(ranking[0][0], read_octaves(args.transcription))
+    if hint:
+        print(hint)
     print(args.output.resolve())
 
 

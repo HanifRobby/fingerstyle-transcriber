@@ -4,7 +4,7 @@ import guitarpro
 import pretty_midi
 import pytest
 
-from fingerstyle_transcriber.arrange import check_meter, pickup_start, read_song
+from fingerstyle_transcriber.arrange import check_meter, octave_hint, pickup_start, read_song
 from fingerstyle_transcriber.arrangement import (
     BASS,
     NO_CHORD,
@@ -136,6 +136,19 @@ def test_irregular_bars_reach_every_export(tmp_path):
         (7, 8, 3.5),
         (4, 4, 5.25),
     ]
+
+
+@pytest.mark.parametrize(
+    ("vocal", "instrumental", "line"), [(64, 79, "instrumental"), (79, 64, "vocal")]
+)
+def test_a_line_that_alone_goes_high_is_named(vocal, instrumental, line):
+    chord = Chord(0, 32, 0, "maj", frozenset((0, 4, 7)), 0)
+    melody = (MelodyNote(0, 8, vocal), MelodyNote(16, 24, instrumental, "instrumental"))
+    arrangement = arrange(Song(melody, (chord,), 32, 90), Guitar(), ArrangerSettings())
+
+    assert f"--{line}-octaves -1" in octave_hint(arrangement, {}, highest=8)
+    assert octave_hint(arrangement, {line: -2}, highest=8) is None
+    assert octave_hint(arrangement, {}, highest=20) is None
 
 
 def test_the_moment_without_a_fingering_is_found():
