@@ -458,9 +458,19 @@ def repeated_events(events, song):
     return [(first, later) for first, later in repeats if first != later]
 
 
+def melody_is_lowest_bass(event, guitar):
+    lowest = guitar.pitch(0, 0)
+    return event.melody_pitch == lowest + (event.chord.bass - lowest) % 12
+
+
 def list_candidates(song, guitar, settings):
     grips_cache = {}
-    events = plan_events(song, settings)
+    events = [
+        replace(event, bass_onset=False, inner_notes=0)
+        if event.bass_onset and melody_is_lowest_bass(event, guitar)
+        else event
+        for event in plan_events(song, settings)
+    ]
     return events, [Candidates(event, guitar, settings, grips_cache) for event in events]
 
 

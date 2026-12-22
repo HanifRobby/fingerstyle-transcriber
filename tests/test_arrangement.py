@@ -69,6 +69,16 @@ def test_bass_follows_the_chord_and_its_inversion(arrangement):
     assert bass == [0, 4, 5, 7]
 
 
+def test_a_melody_note_on_the_lowest_bass_carries_the_bass():
+    melody = (MelodyNote(0, 8, 64), MelodyNote(8, 12, 48), MelodyNote(12, 16, 52))
+    arrangement = arrange(Song(melody, (major(0, 16, 0),), 16, 90), Guitar(), SETTINGS)
+
+    assert missing_melody(arrangement) == []
+    assert find_violations(arrangement, SETTINGS.limits) == []
+    assert [n.start for n in arrangement.notes if n.role == BASS] == [0]
+    assert [n.pitch for n in arrangement.notes if n.start <= 8 < n.end] == [48]
+
+
 def test_fills_stay_below_the_last_melody_note(arrangement):
     melody = arrangement.song.melody
 
