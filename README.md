@@ -33,6 +33,8 @@ uv sync
 
    The folder receives the lead sheet as MusicXML and PDF, a MIDI file and `corrections.json`. The model writes vocals one octave high, and sometimes instrumental melodies too. The program corrects this, along with key labels that contradict both chords and melody, and prints each decision. Notes it leaves out because two lines overlap are listed in `corrections.json`. The unchanged model output stays in `output/song/model`.
 
+   Several songs can share one run, for example `first.m4a second.m4a output`. Each song gets its own folder, such as `output/first`, and a song that fails does not stop the others.
+
 2. **Listen and check.** This mixes the song with the transcribed melody in `output/song/melody_check.mp3`.
 
    ```sh
@@ -45,13 +47,13 @@ uv sync
    uv run python -m fingerstyle_transcriber song.m4a output/song --score-only --vocal-octaves -1 --instrumental-octaves 0 --keys 1=B,18=F#m
    ```
 
-4. **Arrange.** The tab is written as MusicXML, PDF, Guitar Pro, MIDI, text and MP3. Every tuning, capo and transposition is compared unless you choose with `--tuning`, `--capo` and `--transpose`. Add `--bars 1-8` for a part of the song. When only the vocal or only the instrumental line pushes the hand high up the neck, the command names the octave option that gives an easier tab.
+4. **Arrange.** The easiest tab is written to `output/song/tab` as MusicXML, PDF, Guitar Pro, MIDI, text and MP3. When another set of hand shapes is closer to the pitch of the recording and at most 25% harder by the program's own measure, a second tab is written to `output/song/tab/closest`. Choose one version yourself with `--tuning`, `--capo` and `--transpose`. Add `--bars 1-8` for a part of the song. When only the vocal or only the instrumental line pushes the hand high up the neck, the command names the octave option that gives an easier tab.
 
    ```sh
    uv run python -m fingerstyle_transcriber.arrange output/song output/song/tab
    ```
 
-5. **Compare.** This mixes the song, moved to the key of the tab, with the guitar in `output/song/tab/compare.mp3`.
+5. **Compare.** This mixes the song, moved to the key of the tab, with the guitar in `output/song/tab/compare.mp3`. Give `output/song/tab/closest` to hear the second tab.
 
    ```sh
    uv run python -m fingerstyle_transcriber.compare song.m4a output/song output/song/tab

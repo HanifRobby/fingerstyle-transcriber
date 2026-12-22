@@ -8,6 +8,8 @@ import pytest
 
 from fingerstyle_transcriber.arrange import (
     check_meter,
+    closest_to_recording,
+    describe_tab,
     explain_failure,
     octave_hint,
     pickup_start,
@@ -196,6 +198,40 @@ def test_a_shape_that_fails_at_its_lowest_capo_is_tried_higher(monkeypatch, one_
 
     assert ranking[0] == (STANDARD_TUNING, 0, 0)
     assert (STANDARD_TUNING, 5, 3) in ranking
+
+
+@pytest.mark.parametrize(
+    ("ranked", "closest"),
+    [
+        ([(100, 0, -6), (105, 2, -4), (110, 0, -4), (115, 0, -3), (130, 0, 0)], (0, -3)),
+        ([(100, 0, -6), (105, 2, -4), (119, 0, -5)], (0, -5)),
+    ],
+)
+def test_the_second_tab_is_another_shape_closer_to_the_recording(ranked, closest):
+    ranking = [
+        (SimpleNamespace(cost=cost), (STANDARD_TUNING, capo, transpose))
+        for cost, capo, transpose in ranked
+    ]
+
+    assert closest_to_recording(ranking)[1] == (STANDARD_TUNING, *closest)
+    assert closest_to_recording(ranking[:2]) is None
+
+
+def test_a_tab_states_its_distance_to_the_recording():
+    summary = {
+        "tuning": "standard tuning",
+        "capo": 1,
+        "transpose": -3,
+        "shapes": "C major shapes",
+        "capo_matching_recording": 4,
+        "highest_fret": 9,
+        "position_shifts_per_bar": [1, 2],
+    }
+
+    assert describe_tab("easiest", summary) == (
+        "easiest: standard tuning, capo 1, C major shapes, 3 semitones below the recording "
+        "(capo 4 matches it), highest fret 9, 3 position shifts"
+    )
 
 
 def test_the_last_chord_lasts_until_the_end_of_the_last_bar(transcription):

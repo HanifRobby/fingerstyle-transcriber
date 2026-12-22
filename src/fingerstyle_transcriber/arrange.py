@@ -45,6 +45,7 @@ SLOW_SPEED = 0.6
 WORKERS = 6
 WRITTEN_OPTIONS = 5
 COMPARED_SHAPES = 3
+REASONABLE_EXTRA_COST = 0.25
 HIGH_FRET = 10
 LOWEST_OCTAVES = -2
 
@@ -198,6 +199,17 @@ def rank_options(song, options):
         return by_cost(ranking + find_playable(list(chain.from_iterable(others))))
 
 
+def closest_to_recording(ranking):
+    easiest, _ = ranking[0]
+    limit = easiest.cost + REASONABLE_EXTRA_COST * abs(easiest.cost)
+    best_of_shape = {}
+    for choice in ranking:
+        if choice[0].cost <= limit:
+            best_of_shape.setdefault(shape(choice[1]), choice)
+    closest = min(best_of_shape.values(), key=lambda choice: abs(choice[1][2]))
+    return None if closest is ranking[0] else closest
+
+
 def by_cost(ranking):
     return sorted(ranking, key=lambda pair: pair[0].cost)
 
@@ -293,6 +305,7 @@ def describe(arrangement, option, sheet):
         "tuning": TUNING_NAMES[tuning],
         "capo": capo,
         "transpose": transpose,
+        "capo_matching_recording": capo - transpose if capo - transpose in CAPOS else None,
         "shapes": sheet.shape_statement(0),
         "cost": round(arrangement.cost, 1),
         **measure(arrangement, violations, min(0, song.melody[0].start), song.end, hardest=5),
@@ -301,6 +314,21 @@ def describe(arrangement, option, sheet):
             for (start, name), end in spans
         ],
     }
+
+
+def describe_tab(name, summary):
+    distance, matching = summary["transpose"], summary["capo_matching_recording"]
+    side = "above" if distance > 0 else "below"
+    match = "no capo" if matching is None else f"capo {matching}"
+    unit = "semitone" if abs(distance) == 1 else "semitones"
+    place = f"{abs(distance)} {unit} {side} the recording ({match} matches it)"
+    if distance == 0:
+        place = "at the pitch of the recording"
+    return (
+        f"{name}: {summary['tuning']}, capo {summary['capo']}, {summary['shapes']}, {place}, "
+        f"highest fret {summary['highest_fret']}, "
+        f"{sum(summary['position_shifts_per_bar'])} position shifts"
+    )
 
 
 def main():
@@ -341,23 +369,36 @@ def run(args):
 
     print(f"{len({shape(option) for _, option in ranking})} hand shapes can be played")
 
-    best = ranking[:WRITTEN_OPTIONS]
-    sheets = [
-        Sheet(args.title, a.guitar, tuple(key.transposed(option[2]) for key in keys), sections)
-        for a, option in best
-    ]
-    export(ranking[0][0], sheets[0], args.output)
-    write_recording(ranking[0], args.transcription, args.output)
-    summaries = [describe(*pair, sheet) for pair, sheet in zip(best, sheets, strict=True)]
-    numbers = args.output / "numbers.json"
-    numbers.write_text(json.dumps(summaries, indent=2), encoding="utf-8")
+    def write_tab(choices, folder):
+        sheets = [
+            Sheet(
+                args.title,
+                arrangement.guitar,
+                tuple(key.transposed(transpose) for key in keys),
+                sections,
+            )
+            for arrangement, (_, _, transpose) in choices
+        ]
+        export(choices[0][0], sheets[0], folder)
+        write_recording(choices[0], args.transcription, folder)
+        summaries = [describe(*pair, sheet) for pair, sheet in zip(choices, sheets, strict=True)]
+        numbers = folder / "numbers.json"
+        numbers.write_text(json.dumps(summaries, indent=2), encoding="utf-8")
+        return summaries[0]
 
-    for summary in summaries[:3]:
-        print("{tuning}, capo {capo}, {shapes}, cost {cost}".format(**summary))
-    hint = octave_hint(ranking[0][0], read_octaves(args.transcription))
+    easiest, closest = ranking[0], closest_to_recording(ranking)
+    print(describe_tab("easiest", write_tab(ranking[:WRITTEN_OPTIONS], args.output)))
+    hint = octave_hint(easiest[0], read_octaves(args.transcription))
     if hint:
         print(hint)
     print(args.output.resolve())
+
+    if closest:
+        folder = args.output / "closest"
+        print(describe_tab("closest to the recording", write_tab([closest], folder)))
+        print(folder.resolve())
+    elif len(options) > 1:
+        print("no other hand shape is closer to the recording and still about as easy")
 
 
 if __name__ == "__main__":
