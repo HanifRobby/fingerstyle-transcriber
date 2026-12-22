@@ -47,7 +47,7 @@ uv sync
    uv run python -m fingerstyle_transcriber song.m4a output/song --score-only --vocal-octaves -1 --instrumental-octaves 0 --keys 1=B,18=F#m
    ```
 
-4. **Arrange.** The easiest tab is written to `output/song/tab` as MusicXML, PDF, Guitar Pro, MIDI, text and MP3. When another set of hand shapes is closer to the pitch of the recording and at most 25% harder by the program's own measure, a second tab is written to `output/song/tab/closest`. Choose one version yourself with `--tuning`, `--capo` and `--transpose`. Add `--bars 1-8` for a part of the song. When only the vocal or only the instrumental line pushes the hand high up the neck, the command names the octave option that gives an easier tab.
+4. **Arrange.** The easiest tab is written to `output/song/tab` as MusicXML, PDF, Guitar Pro, MIDI, text and MP3. When another set of hand shapes is closer to the pitch of the recording and at most 25% harder by the program's own measure, a second tab is written to `output/song/tab/closest`. Choose one version yourself with `--tuning`, `--capo` and `--transpose`. Add `--title` and `--artist` for the heading, and `--bars 1-8` for a part of the song. When only the vocal or only the instrumental line pushes the hand high up the neck, the command names the octave option that gives an easier tab.
 
    ```sh
    uv run python -m fingerstyle_transcriber.arrange output/song output/song/tab

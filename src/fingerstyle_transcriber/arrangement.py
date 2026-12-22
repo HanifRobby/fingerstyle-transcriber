@@ -180,6 +180,16 @@ class Arrangement:
     shortened: tuple
 
 
+def without_empty_end(arrangement):
+    song = arrangement.song
+    last = max(note.end for note in arrangement.notes)
+    end = next(edge for edge in song.bar_edges if edge >= last)
+    bars = tuple(edge for edge in song.bar_edges if edge <= end)
+    chords = tuple(replace(c, end=min(c.end, end)) for c in song.chords if c.start < end)
+    trimmed = replace(song, chords=chords, end=end, bars=bars, meters=song.meters[: len(bars) - 1])
+    return replace(arrangement, song=trimmed)
+
+
 def strong_steps(bar_length):
     half = bar_length // 2
     return half if half % STEPS_PER_BEAT == 0 else bar_length

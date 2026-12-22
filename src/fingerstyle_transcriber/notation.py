@@ -66,6 +66,7 @@ class Sheet:
     guitar: Guitar
     keys: tuple
     sections: tuple = ()
+    artist: str = ""
 
     @property
     def instructions(self):
@@ -79,6 +80,16 @@ class Sheet:
 
     def shape_statement(self, step):
         return f"{self.shape_key(step).name} shapes, sounds in {self.sounding_key(step).name}"
+
+    @property
+    def headings(self):
+        names = dict(self.sections)
+        headings, stated = {}, None
+        for step in sorted({*names, *(key.start for key in self.keys)}):
+            statement = self.shape_statement(step)
+            headings[step] = (names.get(step), statement if statement != stated else None)
+            stated = statement
+        return {step: heading for step, heading in headings.items() if any(heading)}
 
     def chord_name(self, chord):
         if chord.kind == NO_CHORD:
@@ -198,25 +209,27 @@ def chord_names(song, sheet):
 def ascii_tab(arrangement, sheet, bars_per_line=2):
     song, guitar = arrangement.song, arrangement.guitar
     bars = list(pairwise(bar_lines(song)))
-    sections = dict(sheet.sections)
+    headings = sheet.headings
     frets = {(note.start, note.string): str(note.fret) for note in arrangement.notes}
     names = chord_names(song, sheet)
     blocks = [
-        f"{sheet.title}\n{sheet.instructions} {round(song.bpm)} BPM.\n"
+        "\n".join(filter(None, (sheet.title, sheet.artist)))
+        + f"\n{sheet.instructions} {round(song.bpm)} BPM.\n"
         "Frets count from the capo. One column is a sixteenth note."
     ]
 
     lines = []
     for bar in bars:
         is_full = not lines or lines[-1][0][0] < 0 or len(lines[-1]) == bars_per_line
-        if is_full or bar[0] in sections:
+        if is_full or bar[0] in headings:
             lines.append([])
         lines[-1].append(bar)
 
     for line in lines:
         rows = []
-        if line[0][0] in sections:
-            rows.append(f"[{sections[line[0][0]]}] {sheet.shape_statement(line[0][0])}\n")
+        if line[0][0] in headings:
+            name, statement = headings[line[0][0]]
+            rows.append(" ".join(filter(None, (name and f"[{name}]", statement))) + "\n")
         numbers = chords = beats = "   "
         for left, right in line:
             width = (right - left) * 3 + 2

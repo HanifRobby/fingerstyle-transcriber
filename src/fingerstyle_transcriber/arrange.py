@@ -22,6 +22,7 @@ from fingerstyle_transcriber.arrangement import (
     Song,
     arrange,
     blocked_events,
+    without_empty_end,
 )
 from fingerstyle_transcriber.fretboard import DROP_D_TUNING, STANDARD_TUNING, Guitar
 from fingerstyle_transcriber.lead_sheet import read_grid, read_melody, read_rows, render_pdf
@@ -106,9 +107,10 @@ def read_song(folder, first_bar=1, last_bar=None):
     for start, name in read_marks("notation/song_keys.txt"):
         tonic, mode = name.split(":")
         keys.append(Key(start, pitch.Pitch(tonic.replace("b", "-")).pitchClass, mode))
-    sections = [
-        (start, name.capitalize()) for start, name in read_marks("notation/song_structures.txt")
-    ]
+    sections = []
+    for start, name in read_marks("notation/song_structures.txt"):
+        if not sections or sections[-1][1] != name.capitalize():
+            sections.append((start, name.capitalize()))
 
     song = Song(
         tuple(note for note in melody if first <= note.start < end),
@@ -298,8 +300,9 @@ def describe(arrangement, option, sheet):
     violations = find_violations(arrangement, limits)
     song = arrangement.song
     tuning, capo, transpose = option
-    starts = [start for start, _ in sheet.sections]
-    spans = zip(sheet.sections, [*starts[1:], song.end], strict=True)
+    sections = [section for section in sheet.sections if section[0] < song.end]
+    starts = [start for start, _ in sections]
+    spans = zip(sections, [*starts[1:], song.end], strict=True)
 
     return {
         "tuning": TUNING_NAMES[tuning],
@@ -337,6 +340,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--bars", type=bar_range, default=(1, None), metavar="FIRST-LAST")
     parser.add_argument("--title", default="Fingerstyle arrangement")
+    parser.add_argument("--artist", default="")
     parser.add_argument("--tuning", choices=TUNINGS)
     parser.add_argument("--capo", type=int, choices=CAPOS)
     parser.add_argument("--transpose", type=int, choices=TRANSPOSITIONS)
@@ -370,18 +374,22 @@ def run(args):
     print(f"{len({shape(option) for _, option in ranking})} hand shapes can be played")
 
     def write_tab(choices, folder):
+        arrangements = [(without_empty_end(a), option) for a, option in choices]
         sheets = [
             Sheet(
                 args.title,
                 arrangement.guitar,
                 tuple(key.transposed(transpose) for key in keys),
                 sections,
+                args.artist,
             )
-            for arrangement, (_, _, transpose) in choices
+            for arrangement, (_, _, transpose) in arrangements
         ]
-        export(choices[0][0], sheets[0], folder)
-        write_recording(choices[0], args.transcription, folder)
-        summaries = [describe(*pair, sheet) for pair, sheet in zip(choices, sheets, strict=True)]
+        export(arrangements[0][0], sheets[0], folder)
+        write_recording(arrangements[0], args.transcription, folder)
+        summaries = [
+            describe(*pair, sheet) for pair, sheet in zip(arrangements, sheets, strict=True)
+        ]
         numbers = folder / "numbers.json"
         numbers.write_text(json.dumps(summaries, indent=2), encoding="utf-8")
         return summaries[0]

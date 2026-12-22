@@ -14,6 +14,7 @@ from fingerstyle_transcriber.arrangement import (
     arrange,
     plan_events,
     repeated_events,
+    without_empty_end,
 )
 from fingerstyle_transcriber.fretboard import DROP_D_TUNING, Guitar
 from fingerstyle_transcriber.playability import find_violations, measure, missing_melody
@@ -201,6 +202,18 @@ def test_a_last_bar_without_melody_is_one_ringing_chord(song):
 
     assert {(note.start, note.end) for note in closing} == {(32, 48)}
     assert len(closing) >= 3
+
+
+def test_empty_bars_at_the_end_are_dropped():
+    silence = Chord(16, 64, 0, NO_CHORD, frozenset(), 0)
+    song = Song((MelodyNote(0, 8, 64),), (major(0, 16, 0), silence), 64, 90)
+    arrangement = arrange(song, Guitar(), SETTINGS)
+
+    trimmed = without_empty_end(arrangement)
+
+    assert trimmed.notes == arrangement.notes
+    assert trimmed.song.bar_edges == (0, 16)
+    assert [chord.end for chord in trimmed.song.chords] == [16]
 
 
 def test_repeated_bars_get_the_same_grips():

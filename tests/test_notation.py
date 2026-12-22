@@ -147,6 +147,29 @@ def test_key_changes_and_sections_reach_every_format(tmp_path):
     assert "Bar 8" in tab
 
 
+def test_the_artist_reaches_every_format(tmp_path):
+    arrangement = arrange(SONG, Guitar(), ArrangerSettings())
+    sheet = Sheet("Example", Guitar(), (Key(0, 0, "major"),), artist="Somebody")
+    write_gp5(arrangement, sheet, tmp_path / "tab.gp5")
+    write_musicxml(arrangement, sheet, tmp_path / "tab.musicxml")
+
+    assert guitarpro.parse(str(tmp_path / "tab.gp5")).artist == "Somebody"
+    assert ElementTree.parse(tmp_path / "tab.musicxml").findtext("*/creator") == "Somebody"
+    assert ascii_tab(arrangement, sheet).startswith("Example\nSomebody\n")
+
+
+def test_shapes_are_stated_only_when_they_change():
+    keys = (Key(0, 0, "major"), Key(48, 7, "major"), Key(64, 7, "major"))
+    sheet = Sheet("Example", Guitar(), keys, ((0, "Verse"), (16, "Chorus"), (64, "Outro")))
+
+    assert sheet.headings == {
+        0: ("Verse", "C major shapes, sounds in C major"),
+        16: ("Chorus", None),
+        48: (None, "G major shapes, sounds in G major"),
+        64: ("Outro", None),
+    }
+
+
 def test_ascii_tab_states_the_capo_and_aligns_the_strings():
     guitar = Guitar(capo=2)
     arrangement = arrange(SONG.transposed(2), guitar, ArrangerSettings())

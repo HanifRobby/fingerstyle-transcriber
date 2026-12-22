@@ -80,6 +80,13 @@ def test_instrumental_fills_the_beats_without_vocals(transcription):
     assert [(n.start, n.pitch) for n in song.melody] == [(12, 62), (16, 74), (30, 65), (32, 70)]
 
 
+def test_equal_neighbouring_sections_are_merged(transcription):
+    sections = "0\t1\tintro\n1\t3\tverse\n3\t5\tverse"
+    (transcription / "notation/song_structures.txt").write_text(sections, encoding="utf-8")
+
+    assert read_song(transcription)[2] == ((0, "Intro"), (16, "Verse"))
+
+
 def test_a_range_of_bars_keeps_its_numbers_and_pickup(transcription):
     song, keys, sections = read_song(transcription, 3, 3)
 

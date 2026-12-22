@@ -69,6 +69,7 @@ def render_audio(midi, target):
 def write_gp5(arrangement, sheet, path):
     song, guitar = arrangement.song, arrangement.guitar
     document = gp.Song(title=sheet.title, tempo=round(song.bpm))
+    document.artist = sheet.artist
     document.subtitle = sheet.instructions
     track = document.tracks[0]
     track.name = "Guitar"
@@ -82,7 +83,7 @@ def write_gp5(arrangement, sheet, path):
     bars = bar_lines(song)
     voices = [voice_items(arrangement, is_melody) for is_melody in (True, False)]
     signatures = {signature.value: signature for signature in gp.KeySignature}
-    sections = dict(sheet.sections)
+    headings = sheet.headings
     start = gp.Duration.quarterTime
     document.measureHeaders, track.measures = [], []
 
@@ -97,8 +98,8 @@ def write_gp5(arrangement, sheet, path):
             timeSignature=signature,
             keySignature=signatures[sheet.shape_key(left).fifths, 0],
         )
-        if left in sections:
-            header.marker = gp.Marker(f"{sections[left]}: {sheet.shape_statement(left)}")
+        if left in headings:
+            header.marker = gp.Marker(": ".join(filter(None, headings[left])))
         measure = gp.Measure(track, header)
         for voice, items in reversed(list(zip(measure.voices, voices, strict=True))):
             for item in items[index]:
@@ -144,16 +145,18 @@ def element(parent, tag, content=None, **attributes):
 
 def write_musicxml(arrangement, sheet, path):
     song = arrangement.song
-    sections = dict(sheet.sections)
+    headings = sheet.headings
     root = ElementTree.Element("score-partwise", version="4.0")
     element(element(root, "work"), "work-title", sheet.title)
+    if sheet.artist:
+        element(element(root, "identification"), "creator", sheet.artist, type="composer")
     part_list = element(root, "part-list")
     part_name = element(part_list, "score-part", id="P1")
     element(part_name, "part-name", "Guitar")
     part = element(root, "part", id="P1")
     voices = [voice_items(arrangement, is_melody) for is_melody in (True, False)]
     bars = bar_lines(song)
-    new_systems = system_starts(list(pairwise(bars)), sections)
+    new_systems = system_starts(list(pairwise(bars)), headings)
 
     for index, (left, right) in enumerate(pairwise(bars)):
         number = song.first_bar + song.bar_index(left)
@@ -168,8 +171,8 @@ def write_musicxml(arrangement, sheet, path):
             add_changes(measure, song, sheet, bars[index - 1], left)
         if index > 0 and left in new_systems:
             element(measure, "print").set("new-system", "yes")
-        if left in sections:
-            add_section(measure, sections[left], sheet.shape_statement(left))
+        if left in headings:
+            add_heading(measure, *headings[left])
         for chord in song.chords:
             if left <= chord.start < right or (index == 0 and chord.start < left < chord.end):
                 add_harmony(measure, chord, max(0, chord.start - left), sheet)
@@ -243,10 +246,12 @@ def add_words(measure, text):
     element(kind, "words", text)
 
 
-def add_section(measure, name, statement):
-    _, kind = add_direction(measure)
-    element(kind, "rehearsal", name)
-    add_words(measure, statement)
+def add_heading(measure, name, statement):
+    if name:
+        _, kind = add_direction(measure)
+        element(kind, "rehearsal", name)
+    if statement:
+        add_words(measure, statement)
 
 
 def add_tempo(measure, bpm):
