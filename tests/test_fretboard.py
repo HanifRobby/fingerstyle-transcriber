@@ -35,6 +35,7 @@ def test_longer_gaps_allow_larger_shifts():
     limits = PlayabilityLimits()
 
     assert limits.largest_shift(0.05) == 0
+    assert limits.largest_shift(60 / 167 / 2) == 1
     assert limits.largest_shift(0.2) == 1
     assert limits.largest_shift(0.79) == 8
 

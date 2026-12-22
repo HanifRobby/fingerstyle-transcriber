@@ -1,6 +1,9 @@
 import argparse
 import json
+import os
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 from functools import partial
 from itertools import product
 from pathlib import Path
@@ -10,6 +13,7 @@ from mir_eval import chord as chord_labels
 from music21 import pitch
 
 from fingerstyle_transcriber.arrangement import (
+    MELODY,
     NO_CHORD,
     STEPS_PER_BEAT,
     ArrangerSettings,
@@ -17,12 +21,14 @@ from fingerstyle_transcriber.arrangement import (
     MelodyNote,
     Song,
     arrange,
+    blocked_events,
 )
 from fingerstyle_transcriber.fretboard import DROP_D_TUNING, STANDARD_TUNING, Guitar
-from fingerstyle_transcriber.lead_sheet import BeatGrid, merge_melodies, read_rows, render_pdf
+from fingerstyle_transcriber.lead_sheet import read_grid, read_melody, read_rows, render_pdf
 from fingerstyle_transcriber.notation import TUNING_NAMES, Key, Sheet, ascii_tab, expected_notes
-from fingerstyle_transcriber.playability import find_violations, measure
+from fingerstyle_transcriber.playability import bar_and_beat, find_violations, measure
 from fingerstyle_transcriber.tab_export import (
+    VELOCITIES,
     read_gp5,
     read_musicxml,
     render_audio,
@@ -30,55 +36,52 @@ from fingerstyle_transcriber.tab_export import (
     write_midi,
     write_musicxml,
 )
+from fingerstyle_transcriber.tools import SetupError, require_ffmpeg, require_musescore
 
 TUNINGS = {"standard": STANDARD_TUNING, "drop-d": DROP_D_TUNING}
 CAPOS = range(8)
-TRANSPOSITIONS = range(-7, 3)
+TRANSPOSITIONS = range(-7, 13)
 SLOW_SPEED = 0.6
 WORKERS = 6
+WRITTEN_OPTIONS = 5
+HIGH_FRET = 10
+LOWEST_OCTAVES = -2
 
 
 def read_song(folder, first_bar=1, last_bar=None):
-    grid = BeatGrid(read_rows(folder / "notation/song_beats.txt"))
-    bar_edges = [*grid.bar_starts, grid.last_beat]
+    grid = read_grid(folder)
     last_bar = last_bar or len(grid.bar_starts)
     if last_bar > len(grid.bar_starts):
         raise ValueError(f"the song has {len(grid.bar_starts)} bars")
-    meters = set(grid.meters[first_bar - 1 : last_bar])
-    if len(meters) > 1 or not grid.meters[first_bar - 1].endswith("/4"):
-        raise ValueError(f"one meter in quarter notes is needed, found {sorted(meters)}")
+    meters = tuple(grid.meters[first_bar - 1 : last_bar])
+    check_meter(meters)
 
-    beats_per_bar = grid.bar_counts[first_bar - 1]
-    bar_steps = beats_per_bar * STEPS_PER_BEAT
-    origin = grid.bar_starts[first_bar - 1] * STEPS_PER_BEAT
-    if first_bar == 1:
-        origin = bar_edges[1] * STEPS_PER_BEAT - bar_steps
-    end = (last_bar - first_bar + 1) * bar_steps
-    beats = grid.times[grid.bar_starts[first_bar - 1] : bar_edges[last_bar] + 1]
+    edges = [round(line * STEPS_PER_BEAT) for line in grid.barlines[first_bar - 1 : last_bar + 1]]
+    origin = edges[0]
+    bars = tuple(edge - origin for edge in edges)
+    end = bars[-1]
+    first_beat = grid.bar_starts[first_bar - 1]
+    last_beat = [*grid.bar_starts, grid.last_beat][last_bar]
 
     def read_spans(name):
         rows = read_rows(folder / name)
         return [
-            (grid.step(float(a)) - origin, grid.step(float(b)) - origin, value)
+            (grid.sixteenth(float(a)) - origin, grid.sixteenth(float(b)) - origin, value)
             for a, b, value in rows
         ]
-
-    def read_melody(name):
-        return [(a, max(b, a + 1), int(value)) for a, b, value in read_spans(name)]
 
     def read_marks(name):
         marks = {}
         for start, stop, value in read_spans(name):
             if start < end and stop > 0:
-                marks[max(0, round(start / bar_steps)) * bar_steps] = value
+                marks[min(bars[:-1], key=lambda bar, start=start: abs(bar - start))] = value
         return sorted(marks.items())
 
-    notes = merge_melodies(
-        read_melody("melody_vocal.lab"),
-        read_melody("melody_instrumental.lab"),
-        lambda step: step // STEPS_PER_BEAT,
-    )
-    melody = [MelodyNote(start, min(stop, end), value) for start, stop, value in notes]
+    notes, _ = read_melody(folder, grid.sixteenth)
+    melody = [
+        MelodyNote(start - origin, min(stop - origin, end), value, line)
+        for start, stop, value, line in notes
+    ]
     first = pickup_start(melody)
     chords = []
 
@@ -86,7 +89,6 @@ def read_song(folder, first_bar=1, last_bar=None):
         if stop <= first or start >= end:
             continue
         start = start if chords else min(start, 0)
-        stop = end if stop >= end - 1 else stop
         if label == NO_CHORD:
             chords.append(Chord(start, stop, 0, NO_CHORD, frozenset(), 0))
             continue
@@ -95,6 +97,8 @@ def read_song(folder, first_bar=1, last_bar=None):
         tones = frozenset((root + int(step)) % 12 for step in np.flatnonzero(intervals))
         kind = label.split(":")[1].split("/")[0]
         chords.append(Chord(start, stop, root, kind, tones, (root + bass) % 12))
+
+    chords[-1] = replace(chords[-1], end=end)
 
     keys = []
     for start, name in read_marks("notation/song_keys.txt"):
@@ -108,11 +112,19 @@ def read_song(folder, first_bar=1, last_bar=None):
         tuple(note for note in melody if first <= note.start < end),
         tuple(chords),
         end,
-        60 / float(np.median(np.diff(beats))),
-        beats_per_bar,
+        60 / grid.quarter_seconds(first_beat, last_beat + 1),
         first_bar,
+        origin,
+        bars,
+        meters,
     )
     return song, tuple(keys), tuple(sections)
+
+
+def check_meter(meters):
+    usual = Counter(meters).most_common(1)[0][0]
+    if not usual.endswith("/4"):
+        raise ValueError(f"the song is in {usual}; only meters in quarter notes are supported")
 
 
 def pickup_start(melody):
@@ -128,8 +140,43 @@ def arrange_option(song, option):
     return arrange(song.transposed(transpose), Guitar(tuning, capo), ArrangerSettings())
 
 
+def worker_pool():
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+    return ProcessPoolExecutor(WORKERS)
+
+
+def blocked_option(song, option):
+    tuning, capo, transpose = option
+    return blocked_events(song.transposed(transpose), Guitar(tuning, capo), ArrangerSettings())
+
+
+def explain_failure(song, options):
+    options = list(
+        {transpose: (*rest, transpose) for *rest, transpose in reversed(options)}.values()
+    )
+    with worker_pool() as pool:
+        blocked = list(pool.map(partial(blocked_option, song), options))
+    (cause, events), (tuning, capo, transpose) = min(
+        zip(blocked, options, strict=True), key=lambda pair: len(pair[0][1])
+    )
+    pitches = [note.pitch for note in song.melody]
+    bar, beat = bar_and_beat(song, events[0].step)
+    lowest, highest = (pitch.Pitch(p).nameWithOctave for p in (min(pitches), max(pitches)))
+    top = pitch.Pitch(STANDARD_TUNING[-1] + ArrangerSettings().limits.last_fret)
+
+    return (
+        "no playable arrangement was found.\n"
+        f"The melody goes from {lowest} to {highest}, {max(pitches) - min(pitches)} semitones; "
+        f"the highest note of the guitar is {top.nameWithOctave}.\n"
+        f"The closest option is {TUNING_NAMES[tuning]}, capo {capo}, transpose {transpose:+d}: "
+        f"{cause} at {len(events)} moment(s), the first at bar {bar} beat {beat:g}.\n"
+        "Check the octave of the melody with fingerstyle_transcriber.compare and correct it with "
+        "--vocal-octaves or --instrumental-octaves, or arrange a part with --bars."
+    )
+
+
 def rank_options(song, options):
-    with ProcessPoolExecutor(WORKERS) as pool:
+    with worker_pool() as pool:
         arrangements = pool.map(partial(arrange_option, song), options)
         playable = [(a, o) for a, o in zip(arrangements, options, strict=True) if a]
     return sorted(playable, key=lambda pair: pair[0].cost)
@@ -154,6 +201,57 @@ def export(arrangement, sheet, folder):
         midi = folder / f"{name}.mid"
         write_midi(arrangement, midi, speed)
         render_audio(midi, midi.with_suffix(".mp3"))
+
+
+def recorded_notes(arrangement, grid):
+    first = arrangement.song.recording_step
+    return [
+        (
+            grid.seconds(note.start + first),
+            grid.seconds(note.end + first),
+            note.pitch,
+            VELOCITIES[note.role],
+        )
+        for note in arrangement.notes
+    ]
+
+
+def read_octaves(transcription):
+    source = transcription / "corrections.json"
+    if not source.is_file():
+        return {}
+    report = json.loads(source.read_text(encoding="utf-8"))
+    return {
+        line: max((phrase["octaves"] for phrase in report[line]["phrases"]), default=0)
+        for line in ("vocal", "instrumental")
+    }
+
+
+def octave_hint(arrangement, octaves, highest=HIGH_FRET):
+    lines = {note.start: note.line for note in arrangement.song.melody}
+    frets = {}
+    for note in arrangement.notes:
+        if note.role == MELODY:
+            line = lines[note.start]
+            frets[line] = max(note.fret, frets.get(line, 0))
+    high = [line for line, fret in frets.items() if fret >= highest]
+    if len(high) != 1 or len(frets) != 2 or octaves.get(high[0], 0) <= LOWEST_OCTAVES:
+        return None
+
+    line = high[0]
+    other = min(frets.values())
+    return (
+        f"only the {line} line goes up to fret {frets[line]}, the rest of the melody stays below "
+        f"fret {other + 1}; for an easier tab transcribe again with "
+        f"--score-only --{line}-octaves {octaves.get(line, 0) - 1} and arrange again"
+    )
+
+
+def write_recording(choice, transcription, folder):
+    arrangement, (_, _, transpose) = choice
+    grid = read_grid(transcription)
+    content = {"transpose": transpose, "notes": recorded_notes(arrangement, grid)}
+    (folder / "recording.json").write_text(json.dumps(content), encoding="utf-8")
 
 
 def bar_range(text):
@@ -197,27 +295,47 @@ def main():
     args = parser.parse_args()
 
     try:
-        song, keys, sections = read_song(args.transcription, *args.bars)
-    except ValueError as error:
-        parser.error(str(error))
+        run(args)
+    except (SetupError, ValueError) as error:
+        parser.exit(1, f"error: {error}\n")
+
+
+def run(args):
+    if not (args.transcription / "notation/song_beats.txt").is_file():
+        raise SetupError(f"no transcription in {args.transcription}; transcribe the song first")
+    song, keys, sections = read_song(args.transcription, *args.bars)
+    if not song.melody:
+        raise ValueError("these bars have no melody")
+    require_musescore()
+    require_ffmpeg()
+
     tunings = TUNINGS.values() if args.tuning is None else [TUNINGS[args.tuning]]
     capos = CAPOS if args.capo is None else [args.capo]
     transpositions = TRANSPOSITIONS if args.transpose is None else [args.transpose]
-    ranking = rank_options(song, list(product(tunings, capos, transpositions)))
+    options = list(product(tunings, capos, transpositions))
+    if len(options) > 1:
+        print(f"comparing {len(options)} options, this can take several minutes", flush=True)
+    ranking = rank_options(song, options)
     if not ranking:
-        parser.error("no playable arrangement was found")
+        raise ValueError(explain_failure(song, options))
 
+    best = ranking[:WRITTEN_OPTIONS]
     sheets = [
         Sheet(args.title, a.guitar, tuple(key.transposed(option[2]) for key in keys), sections)
-        for a, option in ranking
+        for a, option in best
     ]
+    print(f"{len(ranking)} of {len(options)} options can be played")
     export(ranking[0][0], sheets[0], args.output)
-    summaries = [describe(*pair, sheet) for pair, sheet in zip(ranking, sheets, strict=True)]
+    write_recording(ranking[0], args.transcription, args.output)
+    summaries = [describe(*pair, sheet) for pair, sheet in zip(best, sheets, strict=True)]
     numbers = args.output / "numbers.json"
     numbers.write_text(json.dumps(summaries, indent=2), encoding="utf-8")
 
     for summary in summaries[:3]:
         print("{tuning}, capo {capo}, {shapes}, cost {cost}".format(**summary))
+    hint = octave_hint(ranking[0][0], read_octaves(args.transcription))
+    if hint:
+        print(hint)
     print(args.output.resolve())
 
 

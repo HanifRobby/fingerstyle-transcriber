@@ -17,18 +17,51 @@ It identifies the melody, chords and rhythm of a recording, then arranges them f
 
 Requirements:
 
-- [uv](https://docs.astral.sh/uv/) and FFmpeg on the PATH
+- Windows with [uv](https://docs.astral.sh/uv/) and MuseScore 4 in its default location
+- A full build of FFmpeg on the PATH, for example from `winget install Gyan.FFmpeg`
 - An NVIDIA GPU with CUDA 12.6 support and about 4 GB of free VRAM
-- Windows with MuseScore 4 in its default location
 
 ```sh
 uv sync
-uv run python -m fingerstyle_transcriber song.m4a output/song
 ```
 
-The first run downloads about 2.8 GB of model weights. The output folder receives the lead sheet as `lead_sheet.musicxml` and `lead_sheet.pdf`, with the MIDI, ABC and annotation files.
+1. **Transcribe.** The first run downloads about 2.8 GB of model weights.
 
-To arrange the song for one guitar as a tab in MusicXML, PDF, Guitar Pro, MIDI, text and MP3, run `uv run python -m fingerstyle_transcriber.arrange output/song output/song/tab`. Add `--bars 1-8` for a part of it, and `--tuning`, `--capo` and `--transpose` to choose them instead of comparing every option.
+   ```sh
+   uv run python -m fingerstyle_transcriber song.m4a output/song
+   ```
+
+   The folder receives the lead sheet as MusicXML and PDF, a MIDI file and `corrections.json`. The model writes vocals one octave high, and sometimes instrumental melodies too. The program corrects this, along with key labels that contradict both chords and melody, and prints each decision. Notes it leaves out because two lines overlap are listed in `corrections.json`. The unchanged model output stays in `output/song/model`.
+
+2. **Listen and check.** This mixes the song with the transcribed melody in `output/song/melody_check.mp3`.
+
+   ```sh
+   uv run python -m fingerstyle_transcriber.compare song.m4a output/song
+   ```
+
+3. **Correct if needed.** `--score-only` reuses the saved transcription. Octaves count from the model output, so `0` keeps it as written. Keys are given by the bar numbers of the lead sheet.
+
+   ```sh
+   uv run python -m fingerstyle_transcriber song.m4a output/song --score-only --vocal-octaves -1 --instrumental-octaves 0 --keys 1=B,18=F#m
+   ```
+
+4. **Arrange.** The tab is written as MusicXML, PDF, Guitar Pro, MIDI, text and MP3. Every tuning, capo and transposition is compared unless you choose with `--tuning`, `--capo` and `--transpose`. Add `--bars 1-8` for a part of the song. When only the vocal or only the instrumental line pushes the hand high up the neck, the command names the octave option that gives an easier tab.
+
+   ```sh
+   uv run python -m fingerstyle_transcriber.arrange output/song output/song/tab
+   ```
+
+5. **Compare.** This mixes the song, moved to the key of the tab, with the guitar in `output/song/tab/compare.mp3`.
+
+   ```sh
+   uv run python -m fingerstyle_transcriber.compare song.m4a output/song output/song/tab
+   ```
+
+## Limits
+
+- The arranger needs a song that is mostly in quarter notes, such as 4/4 or 3/4. Single irregular bars are kept, but a song in 6/8 is refused.
+- The transcription makes mistakes. Check the melody, chords and keys by ear before using a tab.
+- Playability is checked by rules for hand position, stretch and speed, not by a guitarist.
 
 ## License
 

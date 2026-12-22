@@ -4,7 +4,17 @@ from xml.etree import ElementTree
 import guitarpro
 import pytest
 
-from fingerstyle_transcriber.arrangement import ArrangerSettings, Chord, MelodyNote, Song, arrange
+from fingerstyle_transcriber.arrangement import (
+    BASS,
+    MELODY,
+    Arrangement,
+    ArrangerSettings,
+    Chord,
+    GuitarNote,
+    MelodyNote,
+    Song,
+    arrange,
+)
 from fingerstyle_transcriber.fretboard import DROP_D_TUNING, STANDARD_TUNING, Guitar
 from fingerstyle_transcriber.notation import (
     Key,
@@ -93,6 +103,19 @@ def test_exports_read_back_unchanged(tmp_path, tuning, capo):
     assert sorted({(start, pitch) for start, _, _, _, _, pitch in expected}) == onsets
     assert read_gp5(tmp_path / "tab.gp5") == expected
     assert read_musicxml(tmp_path / "tab.musicxml", capo) == expected
+
+
+def test_similar_ties_on_one_string_keep_their_frets(tmp_path):
+    notes = (
+        GuitarNote(0, 5, 4, 0, 0, 59, MELODY),
+        GuitarNote(5, 9, 4, 3, 3, 62, MELODY),
+        GuitarNote(0, 16, 1, 3, 2, 48, BASS),
+    )
+    song = Song((MelodyNote(0, 5, 59),), (replace(C_MAJOR, start=0),), end=16, bpm=90)
+    arrangement = Arrangement(song, Guitar(), notes, (), 0, ())
+    write_gp5(arrangement, Sheet("Example", Guitar(), (Key(0, 0, "major"),)), tmp_path / "tab.gp5")
+
+    assert read_gp5(tmp_path / "tab.gp5") == expected_notes(arrangement)
 
 
 def test_guitar_pro_names_every_chord(tmp_path):

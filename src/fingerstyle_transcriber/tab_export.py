@@ -1,4 +1,3 @@
-import subprocess
 from itertools import pairwise
 from xml.etree import ElementTree
 
@@ -9,7 +8,7 @@ from music21 import pitch
 
 from fingerstyle_transcriber.arrangement import BASS, INNER, MELODY, NO_CHORD, STEPS_PER_BEAT
 from fingerstyle_transcriber.fretboard import STRING_COUNT
-from fingerstyle_transcriber.lead_sheet import CHORD_KINDS, MUSESCORE, spell
+from fingerstyle_transcriber.lead_sheet import CHORD_KINDS, spell
 from fingerstyle_transcriber.notation import (
     NOTE_VALUES,
     bar_lines,
@@ -19,6 +18,7 @@ from fingerstyle_transcriber.notation import (
     system_starts,
     voice_items,
 )
+from fingerstyle_transcriber.tools import run_ffmpeg, run_musescore
 
 STEEL_GUITAR = 25
 VELOCITIES = {MELODY: 104, BASS: 80, INNER: 58}
@@ -50,15 +50,19 @@ def write_midi(arrangement, path, speed=1.0):
         ]
         midi.instruments.append(track)
 
+    if len(set(song.meters)) > 1:
+        midi.time_signature_changes = [
+            pretty_midi.TimeSignature(*song.meter(bar), song.seconds(bar - origin) / speed)
+            for bar in song.bar_edges[:-1]
+        ]
     midi.write(str(path))
 
 
 def render_audio(midi, target):
     raw = target.with_suffix(".raw.mp3")
-    subprocess.run([MUSESCORE, "-o", raw, midi], check=True, timeout=120, capture_output=True)
-    command = ["ffmpeg", "-y", "-i", raw, "-ac", "1", "-ar", "44100"]
-    command += ["-af", "loudnorm=I=-18:TP=-3", "-b:a", "192k", target]
-    subprocess.run(command, check=True, timeout=120, capture_output=True)
+    run_musescore("-o", raw, midi)
+    loudness = ["-af", "loudnorm=I=-18:TP=-3"]
+    run_ffmpeg("-i", raw, "-ac", 1, "-ar", 44100, *loudness, "-b:a", "192k", target)
     raw.unlink()
 
 
@@ -83,7 +87,8 @@ def write_gp5(arrangement, sheet, path):
     document.measureHeaders, track.measures = [], []
 
     for index, (left, right) in enumerate(pairwise(bars)):
-        signature = gp.TimeSignature(song.beats_per_bar, gp.Duration(4))
+        count, unit = song.meter(left)
+        signature = gp.TimeSignature(count, gp.Duration(unit))
         if left < 0:
             signature = gp.TimeSignature(right - left, gp.Duration(16))
         header = gp.MeasureHeader(
@@ -151,7 +156,7 @@ def write_musicxml(arrangement, sheet, path):
     new_systems = system_starts(list(pairwise(bars)), sections)
 
     for index, (left, right) in enumerate(pairwise(bars)):
-        number = song.first_bar + left // song.steps_per_bar
+        number = song.first_bar + song.bar_index(left)
         measure = element(part, "measure", number=str(number))
         if left < 0:
             measure.set("implicit", "yes")
@@ -159,9 +164,8 @@ def write_musicxml(arrangement, sheet, path):
             add_attributes(measure, arrangement, sheet)
             add_tempo(measure, song.bpm)
             add_words(measure, sheet.instructions)
-        elif sheet.shape_key(left) != sheet.shape_key(bars[index - 1]):
-            signature = element(element(measure, "attributes"), "key")
-            element(signature, "fifths", sheet.shape_key(left).fifths)
+        else:
+            add_changes(measure, song, sheet, bars[index - 1], left)
         if index > 0 and left in new_systems:
             element(measure, "print").set("new-system", "yes")
         if left in sections:
@@ -185,9 +189,7 @@ def add_attributes(measure, arrangement, sheet):
     attributes = element(measure, "attributes")
     element(attributes, "divisions", STEPS_PER_BEAT)
     element(element(attributes, "key"), "fifths", sheet.shape_key(0).fifths)
-    time = element(attributes, "time")
-    element(time, "beats", arrangement.song.beats_per_bar)
-    element(time, "beat-type", 4)
+    add_time(attributes, arrangement.song.meter(0))
     element(attributes, "staves", 2)
 
     notation = element(attributes, "clef", number="1")
@@ -208,6 +210,25 @@ def add_attributes(measure, arrangement, sheet):
     element(details, "capo", guitar.capo)
     if guitar.capo:
         element(element(attributes, "transpose"), "chromatic", guitar.capo)
+
+
+def add_changes(measure, song, sheet, before, left):
+    has_new_key = sheet.shape_key(left) != sheet.shape_key(before)
+    has_new_meter = song.meter(left) != song.meter(before)
+    if not has_new_key and not has_new_meter:
+        return
+
+    attributes = element(measure, "attributes")
+    if has_new_key:
+        element(element(attributes, "key"), "fifths", sheet.shape_key(left).fifths)
+    if has_new_meter:
+        add_time(attributes, song.meter(left))
+
+
+def add_time(attributes, meter):
+    time = element(attributes, "time")
+    element(time, "beats", meter[0])
+    element(time, "beat-type", meter[1])
 
 
 def add_direction(measure):
@@ -322,7 +343,7 @@ def read_gp5(path):
     track = document.tracks[0]
     tuning = [string.value for string in reversed(track.strings)]
     step_ticks = gp.Duration.quarterTime // STEPS_PER_BEAT
-    entries, bar_start = [], 0
+    entries, frets, bar_start = [], {}, 0
 
     for measure in track.measures:
         for voice_number, voice in enumerate(measure.voices, 1):
@@ -331,9 +352,12 @@ def read_gp5(path):
                 length = beat.duration.time // step_ticks
                 for note in beat.notes:
                     string = STRING_COUNT - note.string
-                    pitch = tuning[string] + track.offset + note.value
                     is_tied = note.type == gp.NoteType.tie
-                    entry = (position, length, voice_number, string, note.value, pitch, is_tied)
+                    place = (voice_number, string)
+                    fret = frets[place] if is_tied else note.value
+                    frets[place] = fret
+                    pitch = tuning[string] + track.offset + fret
+                    entry = (position, length, *place, fret, pitch, is_tied)
                     entries.append(entry)
                 position += length
         bar_start += measure.header.length // step_ticks

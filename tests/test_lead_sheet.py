@@ -4,6 +4,7 @@ from fingerstyle_transcriber.lead_sheet import (
     BeatGrid,
     build_part,
     merge_melodies,
+    read_grid,
     rest_gaps,
     spell,
     write_lead_sheet,
@@ -64,13 +65,26 @@ def test_musicxml_is_written(transcription):
     assert write_lead_sheet(transcription, "test").stat().st_size > 0
 
 
-def test_instrumental_fills_only_bars_without_vocals():
+def test_instrumental_notes_that_do_not_overlap_the_vocal_are_kept():
     vocal = [(0, 9, 60), (4, 6, 62)]
-    instrumental = [(0, 2, 70), (16, 18, 71)]
+    instrumental = [(0, 2, 70), (8, 10, 71), (10, 12, 72), (16, 18, 71)]
 
-    merged = merge_melodies(vocal, instrumental, lambda step: step // 16)
+    melody, left_out = merge_melodies(vocal, instrumental)
 
-    assert merged == [(0, 4, 60), (4, 6, 62), (16, 18, 71)]
+    assert melody == [
+        (0, 4, 60, "vocal"),
+        (4, 6, 62, "vocal"),
+        (10, 12, 72, "instrumental"),
+        (16, 18, 71, "instrumental"),
+    ]
+    assert left_out == [(0, 2, 70, "instrumental"), (8, 10, 71, "instrumental")]
+
+
+def test_a_second_note_at_the_same_moment_is_reported():
+    melody, left_out = merge_melodies([(0, 2, 60), (0, 4, 64)], [])
+
+    assert melody == [(0, 4, 64, "vocal")]
+    assert left_out == [(0, 2, 60, "vocal")]
 
 
 @pytest.mark.parametrize(
@@ -93,3 +107,25 @@ def test_short_first_bar_is_padded_to_the_meter(first_positions):
 
 def test_rests_split_at_barlines():
     assert rest_gaps([(1, 2)], [0, 4, 8]) == [(0, 1), (2, 4), (4, 8)]
+
+
+@pytest.mark.parametrize(
+    ("first_note", "meters", "offset"),
+    [(0.25, ["3/8", "4/4", "4/4"], 0.5), (0.74, ["4/4", "4/4"], 0), (2, ["4/4", "4/4"], 5 / 2)],
+)
+def test_a_leading_fragment_stays_only_as_a_pickup(tmp_path, first_note, meters, offset):
+    fragment = [(i / 4, i + 1, 3, 8) for i in range(3)]
+    beats = [*fragment, *((0.75 + i / 2, i % 4 + 1, 4, 4) for i in range(9))]
+    (tmp_path / "notation").mkdir()
+    for name, rows in {
+        "notation/song_beats.txt": beats,
+        "melody_vocal.lab": [(first_note, first_note + 0.25, 60)],
+        "melody_instrumental.lab": [],
+    }.items():
+        text = "\n".join("\t".join(map(str, row)) for row in rows)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+
+    grid = read_grid(tmp_path)
+
+    assert grid.meters == meters
+    assert grid.sixteenth(first_note) == offset * 4

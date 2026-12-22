@@ -69,6 +69,16 @@ def test_bass_follows_the_chord_and_its_inversion(arrangement):
     assert bass == [0, 4, 5, 7]
 
 
+def test_a_melody_note_on_the_lowest_bass_carries_the_bass():
+    melody = (MelodyNote(0, 8, 64), MelodyNote(8, 12, 48), MelodyNote(12, 16, 52))
+    arrangement = arrange(Song(melody, (major(0, 16, 0),), 16, 90), Guitar(), SETTINGS)
+
+    assert missing_melody(arrangement) == []
+    assert find_violations(arrangement, SETTINGS.limits) == []
+    assert [n.start for n in arrangement.notes if n.role == BASS] == [0]
+    assert [n.pitch for n in arrangement.notes if n.start <= 8 < n.end] == [48]
+
+
 def test_fills_stay_below_the_last_melody_note(arrangement):
     melody = arrangement.song.melody
 
@@ -210,8 +220,9 @@ def test_repeated_bars_get_the_same_grips():
 def test_only_bars_with_equal_chords_and_melody_are_repeats():
     chords = (major(0, 16, 0), major(16, 32, 7), major(32, 48, 0), major(48, 64, 0))
     melody = tuple(MelodyNote(*n) for n in [(0, 4, 67), (16, 20, 67), (32, 36, 67), (48, 52, 69)])
-    events = plan_events(Song(melody, chords, 64, 76), SETTINGS)
-    pairs = [(events[a].step, events[b].step) for a, b in repeated_events(events, 16)]
+    song = Song(melody, chords, 64, 76)
+    events = plan_events(song, SETTINGS)
+    pairs = [(events[a].step, events[b].step) for a, b in repeated_events(events, song)]
 
     assert pairs == [(step, step + 32) for step in range(0, 16, 2)]
 
