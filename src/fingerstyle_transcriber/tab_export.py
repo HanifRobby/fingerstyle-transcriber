@@ -1,0 +1,339 @@
+import subprocess
+from itertools import pairwise
+from xml.etree import ElementTree
+
+import guitarpro
+import pretty_midi
+from guitarpro import models as gp
+from music21 import pitch
+
+from fingerstyle_transcriber.arrangement import BASS, INNER, MELODY, STEPS_PER_BEAT
+from fingerstyle_transcriber.fretboard import STRING_COUNT
+from fingerstyle_transcriber.lead_sheet import CHORD_KINDS, MUSESCORE, spell
+from fingerstyle_transcriber.notation import (
+    NOTE_VALUES,
+    bar_lines,
+    chord_names,
+    chord_suffix,
+    pitch_name,
+    voice_items,
+)
+
+STEEL_GUITAR = 25
+VELOCITIES = {MELODY: 104, BASS: 80, INNER: 58}
+MUSICXML_KINDS = {
+    "dominant-seventh": "dominant",
+    "half-diminished-seventh": "half-diminished",
+    "minor-major-seventh": "major-minor",
+    "suspended-fourth-seventh": "suspended-fourth",
+}
+GP_VALUES = {"16th": 16, "eighth": 8, "quarter": 4, "half": 2, "whole": 1}
+
+
+def write_midi(arrangement, path, speed=1.0):
+    song = arrangement.song
+    origin = bar_lines(song)[0]
+    midi = pretty_midi.PrettyMIDI(initial_tempo=song.bpm * speed, resolution=960)
+
+    for role, velocity in VELOCITIES.items():
+        track = pretty_midi.Instrument(STEEL_GUITAR, name=role)
+        track.notes = [
+            pretty_midi.Note(
+                velocity,
+                note.pitch,
+                song.seconds(note.start - origin) / speed,
+                song.seconds(note.end - origin) / speed,
+            )
+            for note in arrangement.notes
+            if note.role == role
+        ]
+        midi.instruments.append(track)
+
+    midi.write(str(path))
+
+
+def render_audio(midi, target):
+    raw = target.with_suffix(".raw.mp3")
+    subprocess.run([MUSESCORE, "-o", raw, midi], check=True, timeout=120, capture_output=True)
+    command = ["ffmpeg", "-y", "-i", raw, "-ac", "1", "-ar", "44100"]
+    command += ["-af", "loudnorm=I=-18:TP=-3", "-b:a", "192k", target]
+    subprocess.run(command, check=True, timeout=120, capture_output=True)
+    raw.unlink()
+
+
+def write_gp5(arrangement, sheet, path):
+    song, guitar = arrangement.song, arrangement.guitar
+    document = gp.Song(title=sheet.title, tempo=round(song.bpm))
+    document.subtitle = sheet.instructions
+    track = document.tracks[0]
+    track.name = "Guitar"
+    track.offset = guitar.capo
+    track.channel.instrument = STEEL_GUITAR
+    track.strings = [
+        gp.GuitarString(number, pitch) for number, pitch in enumerate(reversed(guitar.tuning), 1)
+    ]
+
+    names = chord_names(song, sheet)
+    bars = bar_lines(song)
+    voices = [voice_items(arrangement, is_melody) for is_melody in (True, False)]
+    key_signature = next(k for k in gp.KeySignature if k.value == (sheet.fifths, 0))
+    start = gp.Duration.quarterTime
+    document.measureHeaders, track.measures = [], []
+
+    for index, (left, right) in enumerate(pairwise(bars)):
+        signature = gp.TimeSignature(song.beats_per_bar, gp.Duration(4))
+        if left < 0:
+            signature = gp.TimeSignature(right - left, gp.Duration(16))
+        header = gp.MeasureHeader(
+            number=index + 1, start=start, timeSignature=signature, keySignature=key_signature
+        )
+        measure = gp.Measure(track, header)
+        for voice, items in reversed(list(zip(measure.voices, voices, strict=True))):
+            for item in items[index]:
+                beat = gp_beat(voice, item)
+                if item.notes and not item.tied_from:
+                    beat.text = names.pop(item.start, None)
+                voice.beats.append(beat)
+        document.measureHeaders.append(header)
+        track.measures.append(measure)
+        start += header.length
+
+    with open(path, "wb") as stream:
+        guitarpro.write(document, stream, version=(5, 1, 0))
+
+
+def gp_beat(voice, item):
+    name, dotted = NOTE_VALUES[item.length]
+    status = gp.BeatStatus.normal if item.notes else gp.BeatStatus.rest
+    beat = gp.Beat(voice, duration=gp.Duration(GP_VALUES[name], isDotted=dotted), status=status)
+
+    for note in item.notes:
+        loudness = gp.Velocities.forte if note.role == MELODY else gp.Velocities.mezzoForte
+        kind = gp.NoteType.tie if item.tied_from else gp.NoteType.normal
+        written = gp.Note(
+            beat,
+            value=note.fret,
+            velocity=loudness,
+            string=STRING_COUNT - note.string,
+            type=kind,
+        )
+        written.effect.letRing = note.role != MELODY
+        beat.notes.append(written)
+
+    return beat
+
+
+def element(parent, tag, content=None, **attributes):
+    child = ElementTree.SubElement(parent, tag, attributes)
+    if content is not None:
+        child.text = str(content)
+    return child
+
+
+def write_musicxml(arrangement, sheet, path):
+    song, guitar = arrangement.song, arrangement.guitar
+    root = ElementTree.Element("score-partwise", version="4.0")
+    element(element(root, "work"), "work-title", sheet.title)
+    part_list = element(root, "part-list")
+    part_name = element(part_list, "score-part", id="P1")
+    element(part_name, "part-name", "Guitar")
+    part = element(root, "part", id="P1")
+    voices = [voice_items(arrangement, is_melody) for is_melody in (True, False)]
+    bars = bar_lines(song)
+
+    for index, (left, right) in enumerate(pairwise(bars)):
+        measure = element(part, "measure", number=str(index if bars[0] < 0 else index + 1))
+        if left < 0:
+            measure.set("implicit", "yes")
+        if index == 0:
+            add_attributes(measure, arrangement, sheet)
+            add_directions(measure, arrangement, sheet)
+        for chord in song.chords:
+            if left <= chord.start < right or (index == 0 and chord.start < left < chord.end):
+                shape = chord.transposed(-guitar.capo)
+                add_harmony(measure, shape, max(0, chord.start - left), sheet.fifths)
+        for staff in (1, 2):
+            for voice in (1, 2):
+                if (staff, voice) != (1, 1):
+                    element(element(measure, "backup"), "duration", right - left)
+                for item in voices[voice - 1][index]:
+                    add_item(measure, item, staff, voice, guitar, sheet.fifths)
+
+    ElementTree.indent(root)
+    ElementTree.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
+
+
+def add_attributes(measure, arrangement, sheet):
+    guitar = arrangement.guitar
+    attributes = element(measure, "attributes")
+    element(attributes, "divisions", STEPS_PER_BEAT)
+    element(element(attributes, "key"), "fifths", sheet.fifths)
+    time = element(attributes, "time")
+    element(time, "beats", arrangement.song.beats_per_bar)
+    element(time, "beat-type", 4)
+    element(attributes, "staves", 2)
+
+    notation = element(attributes, "clef", number="1")
+    element(notation, "sign", "G")
+    element(notation, "line", 2)
+    element(notation, "clef-octave-change", -1)
+    tablature = element(attributes, "clef", number="2")
+    element(tablature, "sign", "TAB")
+    element(tablature, "line", 5)
+
+    details = element(attributes, "staff-details", number="2")
+    element(details, "staff-lines", STRING_COUNT)
+    for line, open_pitch in enumerate(guitar.tuning, 1):
+        tuning = element(details, "staff-tuning", line=str(line))
+        step = spell(open_pitch, 0)
+        element(tuning, "tuning-step", step.step)
+        element(tuning, "tuning-octave", step.octave)
+    element(details, "capo", guitar.capo)
+    if guitar.capo:
+        element(element(attributes, "transpose"), "chromatic", guitar.capo)
+
+
+def add_directions(measure, arrangement, sheet):
+    direction = element(measure, "direction", placement="above")
+    element(element(direction, "direction-type"), "words", sheet.instructions)
+    element(direction, "staff", 1)
+
+    direction = element(measure, "direction", placement="above")
+    metronome = element(element(direction, "direction-type"), "metronome")
+    element(metronome, "beat-unit", "quarter")
+    element(metronome, "per-minute", round(arrangement.song.bpm))
+    element(direction, "staff", 1)
+    element(direction, "sound", tempo=str(round(arrangement.song.bpm)))
+
+
+def add_harmony(measure, chord, offset, fifths):
+    harmony = element(measure, "harmony", placement="above")
+
+    def add_pitch(tag, pitch_class):
+        name = pitch_name(pitch_class, fifths)
+        parent = element(harmony, tag)
+        element(parent, f"{tag}-step", name[0])
+        if len(name) > 1:
+            element(parent, f"{tag}-alter", 1 if name[1] == "#" else -1)
+
+    add_pitch("root", chord.root)
+    kind = CHORD_KINDS[chord.kind]
+    element(harmony, "kind", MUSICXML_KINDS.get(kind, kind), text=chord_suffix(chord.kind))
+    if chord.bass != chord.root:
+        add_pitch("bass", chord.bass)
+    element(harmony, "offset", offset)
+    element(harmony, "staff", 1)
+
+
+def add_item(measure, item, staff, voice, guitar, fifths):
+    name, dotted = NOTE_VALUES[item.length]
+    voice_number = voice + 4 * (staff - 1)
+
+    for index, note in enumerate(item.notes or (None,)):
+        entry = element(measure, "note")
+        if note is None:
+            if staff == 2:
+                entry.set("print-object", "no")
+            element(entry, "rest")
+        else:
+            if index:
+                element(entry, "chord")
+            written = spell(note.pitch - guitar.capo, fifths)
+            pitch = element(entry, "pitch")
+            element(pitch, "step", written.step)
+            if written.alter:
+                element(pitch, "alter", int(written.alter))
+            element(pitch, "octave", written.octave)
+        element(entry, "duration", item.length)
+        ties = [("stop", item.tied_from), ("start", item.tied_to)]
+        for kind, present in ties:
+            if present:
+                element(entry, "tie", type=kind)
+        element(entry, "voice", voice_number)
+        element(entry, "type", name)
+        if dotted:
+            element(entry, "dot")
+        if note is not None and item.length < 16:
+            element(entry, "stem", "up" if voice == 1 else "down")
+        element(entry, "staff", staff)
+        if note is None:
+            continue
+
+        notations = element(entry, "notations")
+        for kind, present in ties:
+            if present:
+                element(notations, "tied", type=kind)
+        if staff == 2:
+            technical = element(notations, "technical")
+            element(technical, "string", STRING_COUNT - note.string)
+            element(technical, "fret", note.fret)
+
+
+def merge_ties(entries):
+    merged = {}
+    for start, length, voice, string, fret, midi, is_tied in sorted(entries):
+        key = (voice, string, fret, midi)
+        if is_tied:
+            first, total = merged[key][-1]
+            merged[key][-1] = (first, total + length)
+        else:
+            merged.setdefault(key, []).append((start, length))
+    return {(start, length, *key) for key, spans in merged.items() for start, length in spans}
+
+
+def read_gp5(path):
+    with open(path, "rb") as stream:
+        document = guitarpro.parse(stream)
+    track = document.tracks[0]
+    tuning = [string.value for string in reversed(track.strings)]
+    step_ticks = gp.Duration.quarterTime // STEPS_PER_BEAT
+    entries, bar_start = [], 0
+
+    for measure in track.measures:
+        for voice_number, voice in enumerate(measure.voices, 1):
+            position = bar_start
+            for beat in voice.beats:
+                length = beat.duration.time // step_ticks
+                for note in beat.notes:
+                    string = STRING_COUNT - note.string
+                    pitch = tuning[string] + track.offset + note.value
+                    is_tied = note.type == gp.NoteType.tie
+                    entry = (position, length, voice_number, string, note.value, pitch, is_tied)
+                    entries.append(entry)
+                position += length
+        bar_start += measure.header.length // step_ticks
+
+    return merge_ties(entries)
+
+
+def read_musicxml(path, capo):
+    entries, bar_start = [], 0
+
+    for measure in ElementTree.parse(path).iter("measure"):
+        position = start = bar_length = 0
+        for entry in measure:
+            if entry.tag not in ("note", "backup"):
+                continue
+            length = int(entry.findtext("duration"))
+            if entry.tag == "backup":
+                position -= length
+                continue
+            if entry.find("chord") is None:
+                start = position
+                position += length
+                bar_length = max(bar_length, position)
+            technical = entry.find("notations/technical")
+            if technical is None:
+                continue
+
+            name = entry.findtext("pitch/step") + entry.findtext("pitch/octave")
+            midi = pitch.Pitch(name).midi + int(entry.findtext("pitch/alter", "0")) + capo
+            string = STRING_COUNT - int(technical.findtext("string"))
+            fret = int(technical.findtext("fret"))
+            voice_number = int(entry.findtext("voice")) - 4
+            is_tied = any(tie.get("type") == "stop" for tie in entry.findall("tie"))
+            place = (voice_number, string, fret, midi)
+            entries.append((bar_start + start, length, *place, is_tied))
+        bar_start += bar_length
+
+    return merge_ties(entries)

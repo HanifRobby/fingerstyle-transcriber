@@ -1,0 +1,119 @@
+from dataclasses import replace
+
+import guitarpro
+import pytest
+
+from fingerstyle_transcriber.arrange import pickup_start
+from fingerstyle_transcriber.arrangement import ArrangerSettings, Chord, MelodyNote, Song, arrange
+from fingerstyle_transcriber.fretboard import DROP_D_TUNING, STANDARD_TUNING, Guitar
+from fingerstyle_transcriber.notation import (
+    Sheet,
+    ascii_tab,
+    expected_notes,
+    key_fifths,
+    split_length,
+    voice_items,
+)
+from fingerstyle_transcriber.tab_export import read_gp5, read_musicxml, write_gp5, write_musicxml
+
+C_MAJOR = Chord(-4, 16, 0, "maj", frozenset({0, 4, 7}), 0)
+G_OVER_B = Chord(16, 32, 7, "maj", frozenset({7, 11, 2}), 11)
+SONG = Song(
+    melody=(
+        MelodyNote(-2, -1, 67),
+        MelodyNote(-1, 0, 69),
+        MelodyNote(0, 3, 72),
+        MelodyNote(3, 7, 71),
+        MelodyNote(12, 18, 67),
+        MelodyNote(18, 32, 74),
+    ),
+    chords=(C_MAJOR, G_OVER_B),
+    end=32,
+    bpm=90,
+)
+
+
+@pytest.mark.parametrize(
+    ("position", "length", "parts"),
+    [
+        (0, 16, [16]),
+        (0, 5, [4, 1]),
+        (3, 4, [1, 3]),
+        (2, 4, [4]),
+        (6, 4, [2, 2]),
+        (4, 8, [4, 4]),
+        (2, 6, [4, 2]),
+    ],
+)
+def test_lengths_are_split_at_beats(position, length, parts):
+    assert split_length(position, length) == parts
+
+
+def test_rests_are_split_at_every_beat():
+    assert split_length(2, 4, is_rest=True) == [2, 2]
+
+
+@pytest.mark.parametrize(
+    ("root", "mode", "fifths"),
+    [(0, "major", 0), (9, "major", 3), (10, "major", -2), (9, "minor", 0), (4, "minor", 1)],
+)
+def test_key_signatures(root, mode, fifths):
+    assert key_fifths(root, mode) == fifths
+
+
+def test_chord_names_are_relative_to_the_capo():
+    sheet = Sheet("Example", Guitar(capo=2), 2, "major")
+
+    assert sheet.shape_key_name == "C major"
+    assert sheet.chord_name(replace(G_OVER_B, root=9, bass=1)) == "G/B"
+    assert sheet.chord_name(replace(C_MAJOR, root=11, kind="min7", bass=11)) == "Am7"
+
+
+def test_voices_fill_every_bar():
+    arrangement = arrange(SONG, Guitar(), ArrangerSettings())
+
+    for is_melody in (True, False):
+        bars = voice_items(arrangement, is_melody)
+        assert [sum(item.length for item in bar) for bar in bars] == [2, 16, 16]
+
+
+@pytest.mark.parametrize(
+    ("tuning", "capo"), [(STANDARD_TUNING, 0), (STANDARD_TUNING, 3), (DROP_D_TUNING, 0)]
+)
+def test_exports_read_back_unchanged(tmp_path, tuning, capo):
+    guitar = Guitar(tuning, capo)
+    arrangement = arrange(SONG.transposed(capo), guitar, ArrangerSettings())
+    sheet = Sheet("Example", guitar, capo, "major")
+    write_gp5(arrangement, sheet, tmp_path / "tab.gp5")
+    write_musicxml(arrangement, sheet, tmp_path / "tab.musicxml")
+    expected = expected_notes(arrangement)
+    onsets = sorted({(n.start + 2, n.pitch) for n in arrangement.notes})
+
+    assert sorted({(start, pitch) for start, _, _, _, _, pitch in expected}) == onsets
+    assert read_gp5(tmp_path / "tab.gp5") == expected
+    assert read_musicxml(tmp_path / "tab.musicxml", capo) == expected
+
+
+def test_guitar_pro_names_every_chord(tmp_path):
+    arrangement = arrange(SONG, Guitar(), ArrangerSettings())
+    write_gp5(arrangement, Sheet("Example", Guitar(), 0, "major"), tmp_path / "tab.gp5")
+    track = guitarpro.parse(str(tmp_path / "tab.gp5")).tracks[0]
+    beats = [beat for bar in track.measures for voice in bar.voices for beat in voice.beats]
+
+    assert [beat.text for beat in beats if beat.text] == ["C", "G/B"]
+
+
+def test_ascii_tab_states_capo_and_sounding_key():
+    guitar = Guitar(capo=2)
+    arrangement = arrange(SONG.transposed(2), guitar, ArrangerSettings())
+    tab = ascii_tab(arrangement, Sheet("Example", guitar, 2, "major"))
+
+    assert "Capo 2, standard tuning. C major shapes sound in D major." in tab
+    assert len({len(line) for line in tab.splitlines()[-6:]}) == 1
+
+
+def test_pickup_joins_the_first_bar():
+    detached = [MelodyNote(-4, -3, 60), MelodyNote(-2, -1, 60), MelodyNote(-1, 0, 62)]
+
+    assert pickup_start(detached) == -2
+    assert pickup_start([MelodyNote(0, 4, 60)]) == 0
