@@ -23,6 +23,7 @@ def test_a_model_that_cannot_be_loaded_is_explained(monkeypatch):
     def fail(*_, **__):
         raise OSError("The paging file is too small")
 
+    monkeypatch.setattr(transcription, "require_gpu", lambda: None)
     monkeypatch.setattr(transcription.AutoModel, "from_pretrained", fail)
 
     with pytest.raises(SetupError, match="paging file is too small"):
