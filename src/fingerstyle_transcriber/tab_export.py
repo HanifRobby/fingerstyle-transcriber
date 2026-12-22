@@ -343,7 +343,7 @@ def read_gp5(path):
     track = document.tracks[0]
     tuning = [string.value for string in reversed(track.strings)]
     step_ticks = gp.Duration.quarterTime // STEPS_PER_BEAT
-    entries, bar_start = [], 0
+    entries, frets, bar_start = [], {}, 0
 
     for measure in track.measures:
         for voice_number, voice in enumerate(measure.voices, 1):
@@ -352,9 +352,12 @@ def read_gp5(path):
                 length = beat.duration.time // step_ticks
                 for note in beat.notes:
                     string = STRING_COUNT - note.string
-                    pitch = tuning[string] + track.offset + note.value
                     is_tied = note.type == gp.NoteType.tie
-                    entry = (position, length, voice_number, string, note.value, pitch, is_tied)
+                    place = (voice_number, string)
+                    fret = frets[place] if is_tied else note.value
+                    frets[place] = fret
+                    pitch = tuning[string] + track.offset + fret
+                    entry = (position, length, *place, fret, pitch, is_tied)
                     entries.append(entry)
                 position += length
         bar_start += measure.header.length // step_ticks
