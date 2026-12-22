@@ -11,6 +11,7 @@ from fingerstyle_transcriber.arrange import (
     closest_to_recording,
     describe_tab,
     explain_failure,
+    main,
     octave_hint,
     pickup_start,
     rank_options,
@@ -222,6 +223,24 @@ def test_the_second_tab_is_another_shape_closer_to_the_recording(ranked, closest
 
     assert closest_to_recording(ranking)[1] == (STANDARD_TUNING, *closest)
     assert closest_to_recording(ranking[:2]) is None
+
+
+def test_a_second_tab_from_an_earlier_run_is_named(
+    monkeypatch, capsys, one_thread, transcription, tmp_path
+):
+    for name in ("require_musescore", "require_ffmpeg", "render_pdf", "render_audio"):
+        monkeypatch.setattr(f"fingerstyle_transcriber.arrange.{name}", lambda *_: None)
+    options = ["--tuning", "standard", "--capo", "0", "--transpose", "0"]
+    command = ["arrange", str(transcription), str(tmp_path / "tab"), *options]
+    monkeypatch.setattr("sys.argv", command)
+
+    main()
+    first_run = capsys.readouterr().out
+    (tmp_path / "tab/closest").mkdir()
+    main()
+
+    assert "earlier run" not in first_run
+    assert "closest is from an earlier run" in capsys.readouterr().out
 
 
 def test_a_tab_states_its_distance_to_the_recording():

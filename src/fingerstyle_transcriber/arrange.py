@@ -401,12 +401,14 @@ def run(args):
         print(hint)
     print(args.output.resolve())
 
+    folder = args.output / "closest"
     if closest:
-        folder = args.output / "closest"
         print(describe_tab("closest to the recording", write_tab([closest], folder)))
         print(folder.resolve())
     elif len(options) > 1:
         print("no other hand shape is closer to the recording and still about as easy")
+    if not closest and folder.is_dir():
+        print(f"{folder.resolve()} is from an earlier run, not from this one")
 
 
 if __name__ == "__main__":
