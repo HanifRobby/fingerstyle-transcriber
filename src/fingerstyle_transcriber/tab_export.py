@@ -1,4 +1,3 @@
-import subprocess
 from itertools import pairwise
 from xml.etree import ElementTree
 
@@ -9,7 +8,7 @@ from music21 import pitch
 
 from fingerstyle_transcriber.arrangement import BASS, INNER, MELODY, NO_CHORD, STEPS_PER_BEAT
 from fingerstyle_transcriber.fretboard import STRING_COUNT
-from fingerstyle_transcriber.lead_sheet import CHORD_KINDS, MUSESCORE, spell
+from fingerstyle_transcriber.lead_sheet import CHORD_KINDS, spell
 from fingerstyle_transcriber.notation import (
     NOTE_VALUES,
     bar_lines,
@@ -19,6 +18,7 @@ from fingerstyle_transcriber.notation import (
     system_starts,
     voice_items,
 )
+from fingerstyle_transcriber.tools import run_ffmpeg, run_musescore
 
 STEEL_GUITAR = 25
 VELOCITIES = {MELODY: 104, BASS: 80, INNER: 58}
@@ -55,10 +55,9 @@ def write_midi(arrangement, path, speed=1.0):
 
 def render_audio(midi, target):
     raw = target.with_suffix(".raw.mp3")
-    subprocess.run([MUSESCORE, "-o", raw, midi], check=True, timeout=120, capture_output=True)
-    command = ["ffmpeg", "-y", "-i", raw, "-ac", "1", "-ar", "44100"]
-    command += ["-af", "loudnorm=I=-18:TP=-3", "-b:a", "192k", target]
-    subprocess.run(command, check=True, timeout=120, capture_output=True)
+    run_musescore("-o", raw, midi)
+    loudness = ["-af", "loudnorm=I=-18:TP=-3"]
+    run_ffmpeg("-i", raw, "-ac", 1, "-ar", 44100, *loudness, "-b:a", "192k", target)
     raw.unlink()
 
 

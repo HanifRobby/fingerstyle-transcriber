@@ -93,3 +93,12 @@ def test_short_first_bar_is_padded_to_the_meter(first_positions):
 
 def test_rests_split_at_barlines():
     assert rest_gaps([(1, 2)], [0, 4, 8]) == [(0, 1), (2, 4), (4, 8)]
+
+
+def test_a_leading_fragment_in_another_meter_is_dropped():
+    rows = [[0.01, 1, 1, 8], *([0.4 + i / 2, i % 4 + 1, 4, 4] for i in range(9))]
+
+    grid = BeatGrid(rows)
+
+    assert grid.meters == ["4/4", "4/4"]
+    assert grid.times[0] == 0.4

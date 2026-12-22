@@ -1,13 +1,12 @@
-import subprocess
 from bisect import bisect_right
 from itertools import accumulate, pairwise
-from pathlib import Path
 
 import numpy as np
 from music21 import expressions, harmony, interval, key, metadata, meter, note, pitch, stream, tempo
 from music21.stream import makeNotation
 
-MUSESCORE = Path("C:/Program Files/MuseScore 4/bin/MuseScore4.exe")
+from fingerstyle_transcriber.tools import run_musescore
+
 STEPS_PER_BEAT = 4
 
 CHORD_KINDS = {
@@ -34,8 +33,15 @@ def read_rows(path):
     return [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines()]
 
 
+def drop_leading_fragment(rows):
+    second_bar = next((i for i, row in enumerate(rows) if i and int(row[1]) == 1), 0)
+    is_fragment = int(rows[0][3]) != int(rows[second_bar][3]) and second_bar < int(rows[0][2]) + 1
+    return rows[second_bar:] if is_fragment else rows
+
+
 class BeatGrid:
     def __init__(self, rows):
+        rows = drop_leading_fragment(rows)
         self.times = [float(row[0]) for row in rows]
         positions, meter_counts, units = zip(*[map(int, row[1:]) for row in rows], strict=True)
         self.last_beat = len(rows) - 1
@@ -68,6 +74,12 @@ class BeatGrid:
     def step(self, seconds):
         beat = np.interp(seconds, self.times, range(len(self.times)))
         return round(float(beat) * STEPS_PER_BEAT)
+
+    def seconds(self, step):
+        beat = step / STEPS_PER_BEAT
+        period = float(np.median(np.diff(self.times)))
+        beyond = min(0, beat) + max(0, beat - len(self.times) + 1)
+        return float(np.interp(beat, range(len(self.times)), self.times)) + beyond * period
 
     def offset(self, step):
         beat = min(step // STEPS_PER_BEAT, self.last_beat)
@@ -180,13 +192,11 @@ def build_part(folder):
 
 def write_lead_sheet(folder, title):
     score = stream.Score([build_part(folder)])
-    score.metadata = metadata.Metadata(title=title, composer="SheetSage2, not corrected")
+    score.metadata = metadata.Metadata(title=title, composer="Transcribed by SheetSage2")
     target = folder / "lead_sheet.musicxml"
     score.write("musicxml", fp=target)
     return target
 
 
 def render_pdf(musicxml):
-    subprocess.run(
-        [MUSESCORE, "-o", musicxml.with_suffix(".pdf"), musicxml], check=True, timeout=120
-    )
+    run_musescore("-o", musicxml.with_suffix(".pdf"), musicxml)
