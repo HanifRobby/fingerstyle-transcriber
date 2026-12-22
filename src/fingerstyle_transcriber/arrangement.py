@@ -1,0 +1,477 @@
+from bisect import bisect_right
+from dataclasses import dataclass, field, replace
+from itertools import product
+
+import numpy as np
+
+from fingerstyle_transcriber.fretboard import (
+    BARRE_SHAPE,
+    STRING_COUNT,
+    UNFAMILIAR_SHAPE,
+    UNUSED,
+    Grip,
+    Guitar,
+    PlayabilityLimits,
+    fingerings,
+    shape_kind,
+)
+
+STEPS_PER_BEAT = 4
+STEPS_PER_EIGHTH = 2
+MELODY, BASS, INNER = "melody", "bass", "inner"
+
+
+@dataclass(frozen=True)
+class ArrangerSettings:
+    limits: PlayabilityLimits = field(default_factory=PlayabilityLimits)
+
+    shift_cost_per_fret: float = 1.0
+    finger_cost: float = 0.2
+    placement_cost: float = 0.2
+    stretch_cost_per_fret: float = 0.4
+    comfortable_span: int = 2
+    barre_cost: float = 0.5
+    barre_shape_cost: float = 1.0
+    unfamiliar_shape_cost: float = 2.0
+    high_position_cost_per_fret: float = 0.15
+    comfortable_fret: int = 7
+    open_string_bonus: float = 0.3
+    kept_shape_bonus: float = 0.5
+
+    missing_inner_note_cost: float = 1.5
+    missing_chord_tone_cost: float = 1.0
+    repeated_fill_cost: float = 0.8
+    split_melody_step_cost: float = 1.5
+    melody_step_interval: int = 2
+    shortened_note_cost: float = 3.0
+    silent_bass_cost_per_step: float = 0.7
+    high_bass_cost_per_semitone: float = 0.08
+    lowest_open_pitch: int = 40
+    muddy_interval_cost: float = 1.0
+    muddy_below_pitch: int = 52
+    muddy_interval: int = 5
+
+    bass_strings: int = 4
+    lowest_inner_string: int = 2
+    downbeat_inner_notes: int = 2
+    chord_change_inner_notes: int = 1
+    busy_melody_onsets_per_beat: int = 3
+    grips_per_position: int = 3
+    grips_per_event: int = 300
+
+
+@dataclass(frozen=True)
+class MelodyNote:
+    start: int
+    end: int
+    pitch: int
+
+
+@dataclass(frozen=True)
+class Chord:
+    start: int
+    end: int
+    root: int
+    kind: str
+    tones: frozenset
+    bass: int
+
+    def transposed(self, semitones):
+        return replace(
+            self,
+            root=(self.root + semitones) % 12,
+            tones=frozenset((tone + semitones) % 12 for tone in self.tones),
+            bass=(self.bass + semitones) % 12,
+        )
+
+
+@dataclass(frozen=True)
+class Song:
+    melody: tuple
+    chords: tuple
+    end: int
+    bpm: float
+    beats_per_bar: int = 4
+
+    @property
+    def steps_per_bar(self):
+        return self.beats_per_bar * STEPS_PER_BEAT
+
+    def seconds(self, steps):
+        return steps * 60 / self.bpm / STEPS_PER_BEAT
+
+    def transposed(self, semitones):
+        return replace(
+            self,
+            melody=tuple(replace(n, pitch=n.pitch + semitones) for n in self.melody),
+            chords=tuple(chord.transposed(semitones) for chord in self.chords),
+        )
+
+
+@dataclass(frozen=True)
+class Event:
+    step: int
+    chord: Chord
+    melody: MelodyNote | None
+    ceiling: int
+    bass_onset: bool
+    inner_notes: int
+    slot: int
+
+    @property
+    def melody_onset(self):
+        return self.melody is not None and self.melody.start == self.step
+
+    @property
+    def is_accompanied(self):
+        return self.bass_onset or self.inner_notes > 0
+
+    @property
+    def melody_pitch(self):
+        return self.melody.pitch if self.melody else None
+
+
+@dataclass(frozen=True)
+class GuitarNote:
+    start: int
+    end: int
+    string: int
+    fret: int
+    finger: int
+    pitch: int
+    role: str
+
+
+@dataclass(frozen=True)
+class Arrangement:
+    song: Song
+    guitar: Guitar
+    notes: tuple
+    hands: tuple
+    cost: float
+    shortened: int
+
+
+def plan_events(song, settings):
+    onsets = [n.start for n in song.melody]
+    steps = sorted({*onsets, *range(0, song.end, STEPS_PER_EIGHTH)})
+    changes = {chord.start for chord in song.chords}
+    strong = song.steps_per_bar // 2
+    events = []
+
+    for step in steps:
+        chord = next(c for c in song.chords if c.start <= step < c.end)
+        melody = next((n for n in song.melody if n.start <= step < n.end), None)
+        previous = [n for n in song.melody if n.start <= step]
+        ceiling = (previous or song.melody)[-1 if previous else 0].pitch
+        has_accompaniment = step >= 0 and step % STEPS_PER_EIGHTH == 0
+        bass_onset = has_accompaniment and (step in changes or step % strong == 0)
+
+        beat = step - step % STEPS_PER_BEAT
+        busy = (
+            sum(beat <= onset < beat + STEPS_PER_BEAT for onset in onsets)
+            >= settings.busy_melody_onsets_per_beat
+        )
+        inner_notes = 0
+        if has_accompaniment:
+            if step % song.steps_per_bar == 0:
+                inner_notes = settings.downbeat_inner_notes
+            elif step in changes:
+                inner_notes = settings.chord_change_inner_notes
+            elif not bass_onset and step not in onsets:
+                inner_notes = 1
+            inner_notes = max(0, inner_notes - busy)
+
+        slot = (step - chord.start) // STEPS_PER_EIGHTH
+        events.append(Event(step, chord, melody, ceiling, bass_onset, inner_notes, slot))
+
+    return events
+
+
+def candidate_grips(event, with_bass, guitar, settings):
+    chord, melody_pitch, ceiling = event.chord, event.melody_pitch, event.ceiling
+    limits = settings.limits
+    open_pitches = [guitar.pitch(string, 0) for string in range(STRING_COUNT)]
+    last_fret = limits.last_fret - guitar.capo
+
+    bass_places = [(UNUSED, 0)]
+    if with_bass:
+        bass_places = [
+            (string, fret)
+            for string in range(settings.bass_strings)
+            for fret in range(last_fret + 1)
+            if (open_pitches[string] + fret) % 12 == chord.bass
+        ]
+    melody_places = [(UNUSED, 0)]
+    if melody_pitch is not None:
+        melody_places = [
+            (string, melody_pitch - open_pitch)
+            for string, open_pitch in enumerate(open_pitches)
+            if 0 <= melody_pitch - open_pitch <= last_fret
+        ]
+
+    grips = []
+    for (bass, bass_fret), (top, top_fret) in product(bass_places, melody_places):
+        outer = [fret for fret in (bass_fret, top_fret) if fret]
+        if not limits.fits_span(outer, guitar.capo):
+            continue
+        if bass != UNUSED and top != UNUSED and bass >= top:
+            continue
+
+        floor = open_pitches[bass] + bass_fret if bass != UNUSED else 0
+        if floor >= ceiling:
+            continue
+
+        first = max(bass + 1, 0 if bass != UNUSED else settings.lowest_inner_string)
+        last = top if top != UNUSED else STRING_COUNT
+        choices = [
+            [UNUSED]
+            + [
+                fret
+                for fret in range(last_fret + 1)
+                if (open_pitches[string] + fret) % 12 in chord.tones
+                and floor < open_pitches[string] + fret < ceiling
+                and (fret == 0 or limits.fits_span([*outer, fret], guitar.capo))
+            ]
+            for string in range(first, last)
+        ]
+        for inner in product(*choices):
+            pitches = [
+                open_pitches[string] + fret
+                for string, fret in enumerate(inner, first)
+                if fret != UNUSED
+            ]
+            if pitches != sorted(set(pitches)):
+                continue
+            if not limits.fits_span([*outer, *(f for f in inner if f > 0)], guitar.capo):
+                continue
+
+            frets = [UNUSED] * STRING_COUNT
+            frets[first : first + len(inner)] = inner
+            if bass != UNUSED:
+                frets[bass] = bass_fret
+            if top != UNUSED:
+                frets[top] = top_fret
+
+            for fingers, position in fingerings(tuple(frets)):
+                positions = range(1, last_fret + 1) if position is None else [position]
+                grips += [Grip(tuple(frets), fingers, p, bass, top) for p in positions]
+
+    return grips
+
+
+def grip_cost(grip, event, guitar, settings):
+    fretted = [fret for fret in grip.frets if fret > 0]
+    pitches = [guitar.pitch(s, fret) for s, fret in enumerate(grip.frets) if fret != UNUSED]
+    accompaniment = tuple(
+        (string, fret)
+        for string, fret in enumerate(grip.frets)
+        if fret != UNUSED and string != grip.melody
+    )
+
+    cost = settings.finger_cost * len(set(grip.fingers) - {0})
+    cost += settings.barre_cost * grip.is_barre
+    if fretted:
+        span = max(fretted) - min(fretted)
+        cost += settings.stretch_cost_per_fret * max(0, span - settings.comfortable_span)
+        height = max(fretted) + guitar.capo - settings.comfortable_fret
+        cost += settings.high_position_cost_per_fret * max(0, height)
+    kind = shape_kind(accompaniment)
+    cost += settings.barre_shape_cost * (kind == BARRE_SHAPE)
+    cost += settings.unfamiliar_shape_cost * (kind == UNFAMILIAR_SHAPE)
+
+    if event.is_accompanied:
+        covered = {pitch % 12 for pitch in pitches}
+        cost += settings.missing_chord_tone_cost * len(event.chord.tones - covered)
+    if event.bass_onset:
+        height = pitches[0] - settings.lowest_open_pitch
+        cost += settings.high_bass_cost_per_semitone * max(0, height)
+    crowded = (
+        low < settings.muddy_below_pitch and high - low < settings.muddy_interval
+        for low, high in zip(pitches, pitches[1:], strict=False)
+    )
+    return cost + settings.muddy_interval_cost * sum(crowded)
+
+
+def rank_grips(event, with_bass, guitar, settings):
+    scored = sorted(
+        (
+            (grip_cost(grip, event, guitar, settings), grip)
+            for grip in candidate_grips(event, with_bass, guitar, settings)
+        ),
+        key=lambda scored_grip: scored_grip[0],
+    )
+    kept, seen = [], {}
+
+    for cost, grip in scored:
+        outline = tuple(
+            (string, grip.frets[string], grip.fingers[string]) if string != UNUSED else None
+            for string in (grip.bass, grip.melody)
+        )
+        key = (*outline, grip.position)
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] <= settings.grips_per_position:
+            kept.append((cost, grip))
+
+    return kept[: settings.grips_per_event]
+
+
+def plucked_inner(grip, event):
+    inner = grip.inner
+    if event.inner_notes >= len(inner):
+        return inner
+    if event.inner_notes == 1:
+        return [inner[event.slot % len(inner)]]
+    return inner[len(inner) - event.inner_notes :]
+
+
+class Candidates:
+    def __init__(self, event, guitar, settings, cache):
+        self.event = event
+        scored = []
+        for with_bass in (True,) if event.bass_onset else (True, False):
+            chord = (event.chord.tones, event.chord.bass)
+            kind = (event.bass_onset, event.is_accompanied, with_bass)
+            key = (*chord, event.melody_pitch, event.ceiling, *kind)
+            if key not in cache:
+                cache[key] = rank_grips(event, with_bass, guitar, settings)
+            scored += cache[key]
+
+        self.grips = [grip for _, grip in scored]
+        self.plucked = [plucked_inner(grip, event) for grip in self.grips]
+        missing = [event.inner_notes - len(strings) for strings in self.plucked]
+        self.costs = np.array([cost for cost, _ in scored], dtype=float)
+        self.costs += settings.missing_inner_note_cost * np.array(missing)
+
+        self.frets = np.array([g.frets for g in self.grips]).reshape(-1, STRING_COUNT)
+        self.fingers = np.array([g.fingers for g in self.grips]).reshape(-1, STRING_COUNT)
+        self.positions = np.array([g.position for g in self.grips])
+        self.bass = self._mask([[g.bass] if g.bass != UNUSED else [] for g in self.grips])
+        self.melody = self._mask([[g.melody] if g.melody != UNUSED else [] for g in self.grips])
+        self.inner = self._mask(self.plucked)
+
+        sounding = self.bass * event.bass_onset | self.melody * event.melody_onset | self.inner
+        self.costs -= settings.open_string_bonus * (sounding & (self.frets == 0)).sum(axis=1)
+
+    def _mask(self, strings_per_grip):
+        mask = np.zeros((len(self.grips), STRING_COUNT), dtype=bool)
+        for row, strings in enumerate(strings_per_grip):
+            mask[row, strings] = True
+        return mask
+
+
+def transition_costs(before, after, seconds, settings):
+    kept = (before.frets[:, None] == after.frets[None]) & (
+        before.fingers[:, None] == after.fingers[None]
+    )
+    shift = np.abs(before.positions[:, None] - after.positions[None])
+    placed = (~kept & (after.fingers[None] > 0)).sum(axis=2)
+    costs = settings.shift_cost_per_fret * shift + settings.placement_cost * placed
+    costs -= settings.kept_shape_bonus * kept.all(axis=2)
+    costs[shift > settings.limits.largest_shift(seconds)] = np.inf
+
+    if before.event.melody and before.event.melody is after.event.melody:
+        costs[(before.melody[:, None] & ~(kept & after.melody[None])).any(axis=2)] = np.inf
+
+    if after.event.melody_onset and before.event.melody:
+        interval = abs(before.event.melody_pitch - after.event.melody_pitch)
+        if interval <= settings.melody_step_interval:
+            same_string = (before.melody[:, None] & after.melody[None]).any(axis=2)
+            costs += settings.split_melody_step_cost * ~same_string
+    costs += settings.repeated_fill_cost * (before.inner[:, None] & after.inner[None]).sum(axis=2)
+
+    shortened = np.zeros(costs.shape)
+    if not after.event.bass_onset:
+        had_bass, has_bass = before.bass.any(axis=1), after.bass.any(axis=1)
+        moved = (before.bass[:, None] & ~(kept & after.bass[None])).any(axis=2)
+        costs[moved & has_bass[None]] = np.inf
+        costs[~had_bass[:, None] & has_bass[None]] = np.inf
+        shortened += had_bass[:, None] & ~has_bass[None]
+    if after.event.step - before.event.step < STEPS_PER_EIGHTH:
+        still_free = kept & ~after.melody[None]
+        shortened += (before.inner[:, None] & ~still_free).sum(axis=2)
+
+    steps = after.event.step - before.event.step
+    if before.event.step >= 0:
+        silent = settings.silent_bass_cost_per_step * steps
+        costs += np.where(before.bass.any(axis=1), 0, silent)[:, None]
+
+    return costs + settings.shortened_note_cost * shortened
+
+
+def find_grips(song, guitar, settings):
+    grips_cache = {}
+    columns = [
+        Candidates(event, guitar, settings, grips_cache) for event in plan_events(song, settings)
+    ]
+    if not all(column.grips for column in columns):
+        return None
+
+    totals, trail = columns[0].costs, []
+    for before, after in zip(columns, columns[1:], strict=False):
+        seconds = song.seconds(after.event.step - before.event.step)
+        paths = totals[:, None] + transition_costs(before, after, seconds, settings)
+        best = paths.argmin(axis=0)
+        trail.append(best)
+        totals = paths[best, np.arange(len(best))] + after.costs
+
+    choice = int(totals.argmin())
+    cost = float(totals[choice])
+    if not np.isfinite(cost):
+        return None
+
+    chosen = [choice]
+    for best in reversed(trail):
+        chosen.append(int(best[chosen[-1]]))
+    path = [
+        (column.event, column.grips[index], column.plucked[index])
+        for column, index in zip(columns, reversed(chosen), strict=True)
+    ]
+    return path, cost
+
+
+def ring_end(path, index, string, limit):
+    _, grip, _ = path[index]
+    held = (grip.frets[string], grip.fingers[string])
+
+    for event, later, plucked in path[index + 1 :]:
+        if event.step >= limit:
+            break
+        plays_melody = event.melody_onset and later.melody == string
+        plays_bass = event.bass_onset and later.bass == string
+        moved = (later.frets[string], later.fingers[string]) != held
+        if moved or plays_melody or plays_bass or string in plucked:
+            return event.step
+
+    return limit
+
+
+def arrange(song, guitar, settings):
+    found = find_grips(song, guitar, settings)
+    if found is None:
+        return None
+
+    path, cost = found
+    bass_onsets = [event.step for event, _, _ in path if event.bass_onset] + [song.end]
+    notes, shortened = [], 0
+
+    def add(event, grip, string, end, role):
+        fret = grip.frets[string]
+        pitch = guitar.pitch(string, fret)
+        notes.append(GuitarNote(event.step, end, string, fret, grip.fingers[string], pitch, role))
+
+    for index, (event, grip, plucked) in enumerate(path):
+        if event.melody_onset:
+            add(event, grip, grip.melody, event.melody.end, MELODY)
+        if event.bass_onset:
+            nominal = bass_onsets[bisect_right(bass_onsets, event.step)]
+            end = ring_end(path, index, grip.bass, nominal)
+            shortened += end < nominal
+            add(event, grip, grip.bass, end, BASS)
+        for string in plucked:
+            end = ring_end(path, index, string, event.chord.end)
+            shortened += end < min(event.step + STEPS_PER_EIGHTH, event.chord.end)
+            add(event, grip, string, end, INNER)
+
+    hands = tuple((event.step, grip) for event, grip, _ in path)
+    return Arrangement(song, guitar, tuple(notes), hands, cost, shortened)
