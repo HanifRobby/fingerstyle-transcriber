@@ -13,6 +13,8 @@ It identifies the melody, chords and rhythm of a recording, then arranges them f
 - MuseScore for score rendering
 - FFmpeg for audio decoding
 
-## Usage Terms
+## License
 
-The SheetSage2 model weights are licensed under CC BY-NC 4.0 and are limited to non-commercial use. This repository does not include audio recordings, scores or tablature of copyrighted songs.
+The source code is released under the [MIT License](LICENSE).
+
+The SheetSage2 model weights are licensed separately under CC BY-NC 4.0 and are limited to non-commercial use. This repository does not include audio recordings, scores or tablature of copyrighted songs.
