@@ -64,8 +64,7 @@ def missing_melody(arrangement):
 
 
 def bar_and_beat(song, step):
-    bar, position = divmod(step, song.steps_per_bar)
-    return song.first_bar + bar, 1 + position / STEPS_PER_BEAT
+    return song.first_bar + song.bar_index(step), 1 + song.bar_position(step) / STEPS_PER_BEAT
 
 
 def hardest_moments(arrangement, start, end, count):
@@ -123,11 +122,11 @@ def measure(arrangement, violations, start, end, hardest=3):
         for (_, before), (step, after) in pairwise(arrangement.hands)
         if start <= step < end
     ]
-    shifts_per_bar = Counter(step // song.steps_per_bar for step, shift in shifts if shift)
+    shifts_per_bar = Counter(song.bar_index(step) for step, shift in shifts if shift)
     onsets = Counter(note.start // STEPS_PER_BEAT for note in notes if note.start >= 0)
     melody = [note for note in song.melody if start <= note.start < end]
     missing = [note for note in missing_melody(arrangement) if start <= note.start < end]
-    bars = range(max(start, 0) // song.steps_per_bar, end // song.steps_per_bar)
+    bars = range(song.bar_index(max(start, 0)), song.bar_index(end))
 
     return {
         "bars": [song.first_bar + bars[0], song.first_bar + bars[-1]],
@@ -142,7 +141,9 @@ def measure(arrangement, violations, start, end, hardest=3):
         "position_shifts_per_bar": [shifts_per_bar[bar] for bar in bars],
         "largest_shift": max((shift for _, shift in shifts), default=0),
         "highest_fret": max((note.fret for note in notes), default=0),
-        "notes_per_beat_mean": round(sum(onsets.values()) / (len(bars) * song.beats_per_bar), 2),
+        "notes_per_beat_mean": round(
+            sum(onsets.values()) * STEPS_PER_BEAT / (end - max(start, 0)), 2
+        ),
         "notes_per_beat_max": max(onsets.values(), default=0),
         "melody_range": [f([n.pitch for n in melody]) for f in (min, max)] if melody else [],
         "hardest_moments": hardest_moments(arrangement, start, end, hardest),

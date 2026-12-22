@@ -75,11 +75,19 @@ class BeatGrid:
         beat = np.interp(seconds, self.times, range(len(self.times)))
         return round(float(beat) * STEPS_PER_BEAT)
 
-    def seconds(self, step):
-        beat = step / STEPS_PER_BEAT
-        period = float(np.median(np.diff(self.times)))
-        beyond = min(0, beat) + max(0, beat - len(self.times) + 1)
-        return float(np.interp(beat, range(len(self.times)), self.times)) + beyond * period
+    def sixteenth(self, seconds):
+        return round(float(np.interp(seconds, self.times, self.beat_offsets)) * STEPS_PER_BEAT)
+
+    def seconds(self, sixteenth):
+        quarter = sixteenth / STEPS_PER_BEAT
+        first, last = self.beat_offsets[0], self.beat_offsets[-1]
+        beyond = min(0, quarter - first) + max(0, quarter - last)
+        inside = float(np.interp(quarter, self.beat_offsets, self.times))
+        return inside + beyond * self.quarter_seconds()
+
+    def quarter_seconds(self, first=0, last=None):
+        times, offsets = self.times[first:last], self.beat_offsets[first:last]
+        return float(np.median(np.diff(times) / np.diff(offsets)))
 
     def offset(self, step):
         beat = min(step // STEPS_PER_BEAT, self.last_beat)
@@ -93,17 +101,26 @@ class BeatGrid:
         return min(self.barlines[:-1], key=lambda barline: abs(barline - self.offset(step)))
 
 
-def merge_melodies(vocal, instrumental, bar_of):
-    def bars(start, end):
-        return set(range(bar_of(start), bar_of(end - 1) + 1))
+def merge_melodies(vocal, instrumental):
+    fills = [n for n in instrumental if not any(a < n[1] and n[0] < b for a, b, _ in vocal)]
+    lines = [(note, "vocal") for note in vocal] + [(note, "instrumental") for note in fills]
+    by_start = {note[0]: (note, line) for note, line in sorted(lines)}
+    kept = list(by_start.values())
+    left_out = [(*note, "instrumental") for note in instrumental if note not in fills]
+    left_out += [(*note, line) for note, line in lines if by_start[note[0]] != (note, line)]
 
-    sung_bars = {bar for start, end, _ in vocal for bar in bars(start, end)}
-    fills = [n for n in instrumental if not sung_bars & bars(n[0], n[1])]
-    by_start = {n[0]: n for n in sorted(vocal + fills)}
-    notes = list(by_start.values())
+    ends = [note[0] for note, _ in kept[1:]] + [float("inf")]
+    melody = [(a, min(b, end), p, line) for ((a, b, p), line), end in zip(kept, ends, strict=True)]
+    return melody, sorted(left_out)
 
-    clipped = [(a, min(b, following[0]), p) for (a, b, p), following in pairwise(notes)]
-    return clipped + notes[-1:]
+
+def read_melody(folder, to_step):
+    def read_line(name):
+        rows = read_rows(folder / f"melody_{name}.lab")
+        spans = [(to_step(float(a)), to_step(float(b)), int(pitch)) for a, b, pitch in rows]
+        return [(start, max(end, start + 1), pitch) for start, end, pitch in spans]
+
+    return merge_melodies(read_line("vocal"), read_line("instrumental"))
 
 
 def rest_gaps(sounding, barlines):
@@ -146,10 +163,6 @@ def build_part(folder):
         rows = read_rows(folder / name)
         return [(grid.step(float(a)), grid.step(float(b)), value) for a, b, value in rows]
 
-    def read_melody(name):
-        spans = [(a, max(b, a + 1), int(value)) for a, b, value in read_spans(name)]
-        return [span for span in spans if span[0] < grid.last_beat * STEPS_PER_BEAT]
-
     beat_length = note.Note(quarterLength=grid.beat_quarters[0]).duration
     bpm = round(60 / float(np.median(np.diff(grid.times))))
     part.insert(0, tempo.MetronomeMark(number=bpm, referent=beat_length))
@@ -171,11 +184,10 @@ def build_part(folder):
     for start, _, label in read_spans("notation/song_chords.txt"):
         part.insert(grid.offset(start), chord_symbol(label))
 
-    melody = merge_melodies(
-        read_melody("melody_vocal.lab"), read_melody("melody_instrumental.lab"), grid.bar
-    )
+    melody, _ = read_melody(folder, grid.step)
+    melody = [note for note in melody if note[0] < grid.last_beat * STEPS_PER_BEAT]
     sounding = []
-    for start_step, end_step, midi in melody:
+    for start_step, end_step, midi, _ in melody:
         start, end = grid.offset(start_step), grid.offset(end_step)
         sharps = next((k.sharps for at, k in reversed(keys) if at <= start), keys[0][1].sharps)
         part.insert(start, note.Note(spell(midi, sharps), quarterLength=end - start))

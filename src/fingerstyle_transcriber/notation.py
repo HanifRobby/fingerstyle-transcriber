@@ -99,7 +99,7 @@ def pitch_name(pitch_class, fifths):
 
 def bar_lines(song):
     pickup = min(0, song.melody[0].start)
-    return ([pickup] if pickup else []) + list(range(0, song.end + 1, song.steps_per_bar))
+    return ([pickup] if pickup else []) + list(song.bar_edges)
 
 
 def system_starts(bars, sections, bars_per_system=3):
@@ -151,13 +151,13 @@ def voice_notes(arrangement, is_melody):
     return groups
 
 
-def split_span(start, end, bars, steps_per_bar, is_rest):
+def split_span(start, end, bars, song, is_rest):
     cuts = [start, *(bar for bar in bars if start < bar < end), end]
     pieces = []
 
     for left, right in pairwise(cuts):
         position = left
-        for length in split_length(left % steps_per_bar, right - left, is_rest):
+        for length in split_length(song.bar_position(left), right - left, is_rest):
             pieces.append((position, length))
             position += length
 
@@ -179,7 +179,7 @@ def voice_items(arrangement, is_melody):
 
     items = []
     for start, end, notes in spans:
-        pieces = split_span(start, end, bars, song.steps_per_bar, not notes)
+        pieces = split_span(start, end, bars, song, not notes)
         for index, (left, length) in enumerate(pieces):
             tied_from = bool(notes) and index > 0
             tied_to = bool(notes) and index < len(pieces) - 1
@@ -220,15 +220,15 @@ def ascii_tab(arrangement, sheet, bars_per_line=2):
         numbers = chords = beats = "   "
         for left, right in line:
             width = (right - left) * 3 + 2
-            numbers += f"Bar {song.first_bar + left // song.steps_per_bar}".ljust(width)
+            numbers += f"Bar {song.first_bar + song.bar_index(left)}".ljust(width)
             chord_cells, beat_cells = "", ""
             for step in range(left, right):
                 column = (step - left) * 3
                 if step in names:
                     chord_cells = chord_cells.ljust(column) + names[step]
-                if step % STEPS_PER_BEAT == 0:
-                    beat = step % song.steps_per_bar // STEPS_PER_BEAT + 1
-                    beat_cells = beat_cells.ljust(column) + str(beat)
+                beat, rest = divmod(song.bar_position(step), STEPS_PER_BEAT)
+                if rest == 0:
+                    beat_cells = beat_cells.ljust(column) + str(beat + 1)
             chords += chord_cells.ljust(width)
             beats += beat_cells.ljust(width)
         rows += [row.rstrip() for row in (numbers, chords, beats)]

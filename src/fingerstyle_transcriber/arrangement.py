@@ -69,6 +69,7 @@ class MelodyNote:
     start: int
     end: int
     pitch: int
+    line: str = "vocal"
 
 
 @dataclass(frozen=True)
@@ -95,13 +96,31 @@ class Song:
     chords: tuple
     end: int
     bpm: float
-    beats_per_bar: int = 4
     first_bar: int = 1
     recording_step: int = 0
+    bars: tuple = ()
+    meters: tuple = ()
 
     @property
-    def steps_per_bar(self):
-        return self.beats_per_bar * STEPS_PER_BEAT
+    def bar_edges(self):
+        return self.bars or tuple(range(0, self.end + 1, 4 * STEPS_PER_BEAT))
+
+    def bar_index(self, step):
+        return bisect_right(self.bar_edges, step) - 1
+
+    def bar_position(self, step):
+        index = self.bar_index(step)
+        edges = self.bar_edges
+        return step - edges[index] if index >= 0 else step + edges[1] - edges[0]
+
+    def bar_length(self, step):
+        index = min(max(0, self.bar_index(step)), len(self.bar_edges) - 2)
+        return self.bar_edges[index + 1] - self.bar_edges[index]
+
+    def meter(self, step):
+        index = min(max(0, self.bar_index(step)), len(self.bar_edges) - 2)
+        count, unit = (self.meters[index] if self.meters else "4/4").split("/")
+        return int(count), int(unit)
 
     def seconds(self, steps):
         return steps * 60 / self.bpm / STEPS_PER_BEAT
@@ -158,13 +177,17 @@ class Arrangement:
     shortened: tuple
 
 
+def strong_steps(bar_length):
+    half = bar_length // 2
+    return half if half % STEPS_PER_BEAT == 0 else bar_length
+
+
 def plan_events(song, settings):
     onsets = [n.start for n in song.melody]
-    last_bar = song.end - song.steps_per_bar
+    last_bar = song.bar_edges[-2]
     closing_step = last_bar if max(onsets) < last_bar else song.end
     steps = sorted({*onsets, *range(0, min(song.end, closing_step + 1), STEPS_PER_EIGHTH)})
     changes = {chord.start for chord in song.chords}
-    strong = song.steps_per_bar // 2
     events = []
 
     for step in steps:
@@ -175,9 +198,11 @@ def plan_events(song, settings):
         if melody is None:
             ceiling = max(ceiling, settings.lowest_fill_ceiling)
         has_accompaniment = step >= 0 and step % STEPS_PER_EIGHTH == 0 and len(chord.tones) > 0
-        bass_onset = has_accompaniment and (step in changes or step % strong == 0)
+        bass_onset = has_accompaniment and (
+            step in changes or song.bar_position(step) % strong_steps(song.bar_length(step)) == 0
+        )
 
-        beat = step - step % STEPS_PER_BEAT
+        beat = step - song.bar_position(step) % STEPS_PER_BEAT
         busy = (
             sum(beat <= onset < beat + STEPS_PER_BEAT for onset in onsets)
             >= settings.busy_melody_onsets_per_beat
@@ -186,7 +211,7 @@ def plan_events(song, settings):
         if has_accompaniment:
             if step == closing_step:
                 inner_notes = settings.closing_inner_notes
-            elif step % song.steps_per_bar == 0:
+            elif song.bar_position(step) == 0:
                 inner_notes = settings.downbeat_inner_notes
             elif step in changes:
                 inner_notes = settings.chord_change_inner_notes
@@ -412,17 +437,17 @@ def transition_costs(before, after, seconds, settings):
     return costs + settings.shortened_note_cost * shortened
 
 
-def repeated_events(events, steps_per_bar):
+def repeated_events(events, song):
     bars = {}
     for index, event in enumerate(events):
-        bars.setdefault(event.step // steps_per_bar, []).append(index)
+        bars.setdefault(song.bar_index(event.step), []).append(index)
 
     first_bars, repeats = {}, []
     for indexes in bars.values():
         content = tuple(
             replace(
                 events[index],
-                step=events[index].step % steps_per_bar,
+                step=song.bar_position(events[index].step),
                 chord=replace(events[index].chord, start=0, end=0),
                 melody=(events[index].melody_pitch, events[index].melody_onset),
             )
@@ -461,7 +486,7 @@ def find_grips(song, guitar, settings):
         return None
 
     chosen, cost = cheapest_path(columns, song, settings)
-    repeats = repeated_events(events, song.steps_per_bar)
+    repeats = repeated_events(events, song)
     if np.isfinite(cost) and repeats:
         for first, later in repeats:
             preferred = columns[first].grips[chosen[first]]

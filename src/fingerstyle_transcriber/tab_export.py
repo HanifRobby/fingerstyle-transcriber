@@ -50,6 +50,11 @@ def write_midi(arrangement, path, speed=1.0):
         ]
         midi.instruments.append(track)
 
+    if len(set(song.meters)) > 1:
+        midi.time_signature_changes = [
+            pretty_midi.TimeSignature(*song.meter(bar), song.seconds(bar - origin) / speed)
+            for bar in song.bar_edges[:-1]
+        ]
     midi.write(str(path))
 
 
@@ -82,7 +87,8 @@ def write_gp5(arrangement, sheet, path):
     document.measureHeaders, track.measures = [], []
 
     for index, (left, right) in enumerate(pairwise(bars)):
-        signature = gp.TimeSignature(song.beats_per_bar, gp.Duration(4))
+        count, unit = song.meter(left)
+        signature = gp.TimeSignature(count, gp.Duration(unit))
         if left < 0:
             signature = gp.TimeSignature(right - left, gp.Duration(16))
         header = gp.MeasureHeader(
@@ -150,7 +156,7 @@ def write_musicxml(arrangement, sheet, path):
     new_systems = system_starts(list(pairwise(bars)), sections)
 
     for index, (left, right) in enumerate(pairwise(bars)):
-        number = song.first_bar + left // song.steps_per_bar
+        number = song.first_bar + song.bar_index(left)
         measure = element(part, "measure", number=str(number))
         if left < 0:
             measure.set("implicit", "yes")
@@ -158,9 +164,8 @@ def write_musicxml(arrangement, sheet, path):
             add_attributes(measure, arrangement, sheet)
             add_tempo(measure, song.bpm)
             add_words(measure, sheet.instructions)
-        elif sheet.shape_key(left) != sheet.shape_key(bars[index - 1]):
-            signature = element(element(measure, "attributes"), "key")
-            element(signature, "fifths", sheet.shape_key(left).fifths)
+        else:
+            add_changes(measure, song, sheet, bars[index - 1], left)
         if index > 0 and left in new_systems:
             element(measure, "print").set("new-system", "yes")
         if left in sections:
@@ -184,9 +189,7 @@ def add_attributes(measure, arrangement, sheet):
     attributes = element(measure, "attributes")
     element(attributes, "divisions", STEPS_PER_BEAT)
     element(element(attributes, "key"), "fifths", sheet.shape_key(0).fifths)
-    time = element(attributes, "time")
-    element(time, "beats", arrangement.song.beats_per_bar)
-    element(time, "beat-type", 4)
+    add_time(attributes, arrangement.song.meter(0))
     element(attributes, "staves", 2)
 
     notation = element(attributes, "clef", number="1")
@@ -207,6 +210,25 @@ def add_attributes(measure, arrangement, sheet):
     element(details, "capo", guitar.capo)
     if guitar.capo:
         element(element(attributes, "transpose"), "chromatic", guitar.capo)
+
+
+def add_changes(measure, song, sheet, before, left):
+    has_new_key = sheet.shape_key(left) != sheet.shape_key(before)
+    has_new_meter = song.meter(left) != song.meter(before)
+    if not has_new_key and not has_new_meter:
+        return
+
+    attributes = element(measure, "attributes")
+    if has_new_key:
+        element(element(attributes, "key"), "fifths", sheet.shape_key(left).fifths)
+    if has_new_meter:
+        add_time(attributes, song.meter(left))
+
+
+def add_time(attributes, meter):
+    time = element(attributes, "time")
+    element(time, "beats", meter[0])
+    element(time, "beat-type", meter[1])
 
 
 def add_direction(measure):

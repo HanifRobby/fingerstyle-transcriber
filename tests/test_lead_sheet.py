@@ -64,13 +64,26 @@ def test_musicxml_is_written(transcription):
     assert write_lead_sheet(transcription, "test").stat().st_size > 0
 
 
-def test_instrumental_fills_only_bars_without_vocals():
+def test_instrumental_notes_that_do_not_overlap_the_vocal_are_kept():
     vocal = [(0, 9, 60), (4, 6, 62)]
-    instrumental = [(0, 2, 70), (16, 18, 71)]
+    instrumental = [(0, 2, 70), (8, 10, 71), (10, 12, 72), (16, 18, 71)]
 
-    merged = merge_melodies(vocal, instrumental, lambda step: step // 16)
+    melody, left_out = merge_melodies(vocal, instrumental)
 
-    assert merged == [(0, 4, 60), (4, 6, 62), (16, 18, 71)]
+    assert melody == [
+        (0, 4, 60, "vocal"),
+        (4, 6, 62, "vocal"),
+        (10, 12, 72, "instrumental"),
+        (16, 18, 71, "instrumental"),
+    ]
+    assert left_out == [(0, 2, 70, "instrumental"), (8, 10, 71, "instrumental")]
+
+
+def test_a_second_note_at_the_same_moment_is_reported():
+    melody, left_out = merge_melodies([(0, 2, 60), (0, 4, 64)], [])
+
+    assert melody == [(0, 4, 64, "vocal")]
+    assert left_out == [(0, 2, 60, "vocal")]
 
 
 @pytest.mark.parametrize(

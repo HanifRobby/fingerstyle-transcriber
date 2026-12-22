@@ -1,7 +1,12 @@
+from xml.etree import ElementTree
+
+import guitarpro
+import pretty_midi
 import pytest
 
 from fingerstyle_transcriber.arrange import check_meter, pickup_start, read_song
 from fingerstyle_transcriber.arrangement import (
+    BASS,
     NO_CHORD,
     ArrangerSettings,
     Chord,
@@ -11,7 +16,15 @@ from fingerstyle_transcriber.arrangement import (
     blocked_events,
 )
 from fingerstyle_transcriber.fretboard import Guitar
-from fingerstyle_transcriber.notation import Key
+from fingerstyle_transcriber.notation import Key, Sheet, expected_notes
+from fingerstyle_transcriber.playability import bar_and_beat, find_violations, missing_melody
+from fingerstyle_transcriber.tab_export import (
+    read_gp5,
+    read_musicxml,
+    write_gp5,
+    write_midi,
+    write_musicxml,
+)
 
 
 @pytest.fixture
@@ -71,12 +84,58 @@ def test_pickup_joins_the_first_bar():
     assert pickup_start([MelodyNote(0, 4, 60)]) == 0
 
 
-def test_unsupported_meters_name_the_bars_and_a_way_out():
-    with pytest.raises(ValueError, match="bar 81 in 3/8.*--bars 1-80"):
-        check_meter(["4/4"] * 80 + ["3/8"] + ["4/4"] * 39, 1)
+def test_only_a_song_mostly_in_eighths_is_refused():
     with pytest.raises(ValueError, match="6/8"):
-        check_meter(["6/8"] * 4, 1)
-    check_meter(["3/4"] * 4, 1)
+        check_meter(["6/8"] * 4)
+    check_meter(["4/4"] * 80 + ["3/8"] + ["4/4"] * 39)
+
+
+def test_irregular_bars_keep_their_length(tmp_path):
+    write_irregular_song(tmp_path)
+
+    song, keys, sections = read_song(tmp_path)
+
+    assert song.meters == ("4/4", "3/4", "7/8", "4/4")
+    assert song.bar_edges == (0, 16, 28, 42, 58)
+    assert song.bpm == pytest.approx(120)
+    assert [note.start for note in song.melody] == [0, 16, 28, 42]
+    assert [key.start for key in keys] == [0, 42]
+    assert sections == ((0, "Verse"), (42, "Chorus"))
+    assert bar_and_beat(song, 46) == (4, 2)
+
+
+def test_irregular_bars_reach_every_export(tmp_path):
+    write_irregular_song(tmp_path)
+    song, keys, sections = read_song(tmp_path)
+    arrangement = arrange(song, Guitar(), ArrangerSettings())
+    sheet = Sheet("Example", Guitar(), keys, sections)
+    write_gp5(arrangement, sheet, tmp_path / "tab.gp5")
+    write_musicxml(arrangement, sheet, tmp_path / "tab.musicxml")
+    write_midi(arrangement, tmp_path / "tab.mid")
+    expected = expected_notes(arrangement)
+    score = ElementTree.parse(tmp_path / "tab.musicxml")
+    headers = guitarpro.parse(str(tmp_path / "tab.gp5")).measureHeaders
+    changes = pretty_midi.PrettyMIDI(str(tmp_path / "tab.mid")).time_signature_changes
+
+    assert find_violations(arrangement, ArrangerSettings().limits) == []
+    assert missing_melody(arrangement) == []
+    assert {0, 16, 28, 42} <= {n.start for n in arrangement.notes if n.role == BASS}
+    assert read_gp5(tmp_path / "tab.gp5") == expected
+    assert read_musicxml(tmp_path / "tab.musicxml", 0) == expected
+    assert [node.text for node in score.iter("beats")] == ["4", "3", "7", "4"]
+    assert [node.text for node in score.iter("beat-type")] == ["4", "4", "8", "4"]
+    assert [(h.timeSignature.numerator, h.timeSignature.denominator.value) for h in headers] == [
+        (4, 4),
+        (3, 4),
+        (7, 8),
+        (4, 4),
+    ]
+    assert [(c.numerator, c.denominator, round(c.time, 2)) for c in changes] == [
+        (4, 4, 0),
+        (3, 4, 2),
+        (7, 8, 3.5),
+        (4, 4, 5.25),
+    ]
 
 
 def test_the_moment_without_a_fingering_is_found():
@@ -95,3 +154,25 @@ def test_the_last_chord_lasts_until_the_end_of_the_last_bar(transcription):
 
     assert song.chords[-1].end == song.end
     assert arrange(song, Guitar(), ArrangerSettings()) is not None
+
+
+def write_irregular_song(folder):
+    bars = [(4, 4), (3, 4), (7, 8), (4, 4)]
+    beats, time = [], 0.0
+    for count, unit in bars:
+        for position in range(1, count + 1):
+            beats.append((time, position, count, unit))
+            time += 2 / unit
+    beats.append((time, 1, 4, 4))
+    files = {
+        "notation/song_beats.txt": beats,
+        "notation/song_keys.txt": [(0, 5.25, "C:major"), (5.25, 7.25, "G:major")],
+        "notation/song_structures.txt": [(0, 5.25, "verse"), (5.25, 7.25, "chorus")],
+        "notation/song_chords.txt": [(0, 5.25, "C:maj"), (5.25, 7.25, "G:maj")],
+        "melody_vocal.lab": [(0, 1, 64), (2, 3, 67), (3.5, 4.5, 72), (5.25, 6, 71)],
+        "melody_instrumental.lab": [],
+    }
+    (folder / "notation").mkdir()
+    for name, rows in files.items():
+        text = "\n".join("\t".join(map(str, row)) for row in rows)
+        (folder / name).write_text(text, encoding="utf-8")

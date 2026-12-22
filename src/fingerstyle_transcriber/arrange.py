@@ -5,7 +5,7 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
 from functools import partial
-from itertools import pairwise, product
+from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -23,7 +23,7 @@ from fingerstyle_transcriber.arrangement import (
     blocked_events,
 )
 from fingerstyle_transcriber.fretboard import DROP_D_TUNING, STANDARD_TUNING, Guitar
-from fingerstyle_transcriber.lead_sheet import BeatGrid, merge_melodies, read_rows, render_pdf
+from fingerstyle_transcriber.lead_sheet import BeatGrid, read_melody, read_rows, render_pdf
 from fingerstyle_transcriber.notation import TUNING_NAMES, Key, Sheet, ascii_tab, expected_notes
 from fingerstyle_transcriber.playability import bar_and_beat, find_violations, measure
 from fingerstyle_transcriber.tab_export import (
@@ -46,43 +46,38 @@ WORKERS = 6
 
 def read_song(folder, first_bar=1, last_bar=None):
     grid = BeatGrid(read_rows(folder / "notation/song_beats.txt"))
-    bar_edges = [*grid.bar_starts, grid.last_beat]
     last_bar = last_bar or len(grid.bar_starts)
     if last_bar > len(grid.bar_starts):
         raise ValueError(f"the song has {len(grid.bar_starts)} bars")
-    check_meter(grid.meters[first_bar - 1 : last_bar], first_bar)
+    meters = tuple(grid.meters[first_bar - 1 : last_bar])
+    check_meter(meters)
 
-    beats_per_bar = grid.bar_counts[first_bar - 1]
-    bar_steps = beats_per_bar * STEPS_PER_BEAT
-    origin = grid.bar_starts[first_bar - 1] * STEPS_PER_BEAT
-    if first_bar == 1:
-        origin = bar_edges[1] * STEPS_PER_BEAT - bar_steps
-    end = (last_bar - first_bar + 1) * bar_steps
-    beats = grid.times[grid.bar_starts[first_bar - 1] : bar_edges[last_bar] + 1]
+    edges = [round(line * STEPS_PER_BEAT) for line in grid.barlines[first_bar - 1 : last_bar + 1]]
+    origin = edges[0]
+    bars = tuple(edge - origin for edge in edges)
+    end = bars[-1]
+    first_beat = grid.bar_starts[first_bar - 1]
+    last_beat = [*grid.bar_starts, grid.last_beat][last_bar]
 
     def read_spans(name):
         rows = read_rows(folder / name)
         return [
-            (grid.step(float(a)) - origin, grid.step(float(b)) - origin, value)
+            (grid.sixteenth(float(a)) - origin, grid.sixteenth(float(b)) - origin, value)
             for a, b, value in rows
         ]
-
-    def read_melody(name):
-        return [(a, max(b, a + 1), int(value)) for a, b, value in read_spans(name)]
 
     def read_marks(name):
         marks = {}
         for start, stop, value in read_spans(name):
             if start < end and stop > 0:
-                marks[max(0, round(start / bar_steps)) * bar_steps] = value
+                marks[min(bars[:-1], key=lambda bar, start=start: abs(bar - start))] = value
         return sorted(marks.items())
 
-    notes = merge_melodies(
-        read_melody("melody_vocal.lab"),
-        read_melody("melody_instrumental.lab"),
-        lambda step: step // STEPS_PER_BEAT,
-    )
-    melody = [MelodyNote(start, min(stop, end), value) for start, stop, value in notes]
+    notes, _ = read_melody(folder, grid.sixteenth)
+    melody = [
+        MelodyNote(start - origin, min(stop - origin, end), value, line)
+        for start, stop, value, line in notes
+    ]
     first = pickup_start(melody)
     chords = []
 
@@ -113,29 +108,19 @@ def read_song(folder, first_bar=1, last_bar=None):
         tuple(note for note in melody if first <= note.start < end),
         tuple(chords),
         end,
-        60 / float(np.median(np.diff(beats))),
-        beats_per_bar,
+        60 / grid.quarter_seconds(first_beat, last_beat + 1),
         first_bar,
         origin,
+        bars,
+        meters,
     )
     return song, tuple(keys), tuple(sections)
 
 
-def check_meter(meters, first_bar):
+def check_meter(meters):
     usual = Counter(meters).most_common(1)[0][0]
     if not usual.endswith("/4"):
         raise ValueError(f"the song is in {usual}; only meters in quarter notes are supported")
-
-    odd = [(bar, meter) for bar, meter in enumerate(meters, first_bar) if meter != usual]
-    if odd:
-        listed = ", ".join(f"bar {bar} in {meter}" for bar, meter in odd[:5])
-        listed += f" and {len(odd) - 5} more" if len(odd) > 5 else ""
-        edges = [first_bar - 1, *(bar for bar, _ in odd), first_bar + len(meters)]
-        first, last = max(pairwise(edges), key=lambda edge: edge[1] - edge[0])
-        raise ValueError(
-            f"the song is in {usual} except {listed}; arrange a part in one meter, "
-            f"for example --bars {first + 1}-{last - 1}"
-        )
 
 
 def pickup_start(melody):
@@ -303,6 +288,7 @@ def run(args):
         Sheet(args.title, a.guitar, tuple(key.transposed(option[2]) for key in keys), sections)
         for a, option in ranking
     ]
+    print(f"{len(ranking)} of {len(options)} options can be played")
     export(ranking[0][0], sheets[0], args.output)
     write_recording(ranking[0], args.transcription, args.output)
     summaries = [describe(*pair, sheet) for pair, sheet in zip(ranking, sheets, strict=True)]

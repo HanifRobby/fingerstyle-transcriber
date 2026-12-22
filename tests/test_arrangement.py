@@ -210,8 +210,9 @@ def test_repeated_bars_get_the_same_grips():
 def test_only_bars_with_equal_chords_and_melody_are_repeats():
     chords = (major(0, 16, 0), major(16, 32, 7), major(32, 48, 0), major(48, 64, 0))
     melody = tuple(MelodyNote(*n) for n in [(0, 4, 67), (16, 20, 67), (32, 36, 67), (48, 52, 69)])
-    events = plan_events(Song(melody, chords, 64, 76), SETTINGS)
-    pairs = [(events[a].step, events[b].step) for a, b in repeated_events(events, 16)]
+    song = Song(melody, chords, 64, 76)
+    events = plan_events(song, SETTINGS)
+    pairs = [(events[a].step, events[b].step) for a, b in repeated_events(events, song)]
 
     assert pairs == [(step, step + 32) for step in range(0, 16, 2)]
 

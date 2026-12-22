@@ -7,7 +7,7 @@ import numpy as np
 import pretty_midi
 
 from fingerstyle_transcriber.corrections import clock
-from fingerstyle_transcriber.lead_sheet import BeatGrid, merge_melodies, read_rows
+from fingerstyle_transcriber.lead_sheet import BeatGrid, read_melody, read_rows
 from fingerstyle_transcriber.tab_export import STEEL_GUITAR
 from fingerstyle_transcriber.tools import (
     SetupError,
@@ -100,28 +100,17 @@ def busiest_window(starts, seconds):
     return max(0.0, first - 0.5), first - 0.5 + seconds
 
 
-def read_melody(folder):
+def recorded_melody(folder):
     grid = BeatGrid(read_rows(folder / "notation/song_beats.txt"))
-    lines = {}
-    for line in EXCERPT_SECONDS:
-        rows = read_rows(folder / f"melody_{line}.lab")
-        spans = [(grid.step(float(a)), grid.step(float(b)), int(pitch)) for a, b, pitch in rows]
-        lines[line] = [(start, max(end, start + 1), pitch) for start, end, pitch in spans]
-
-    merged = merge_melodies(lines["vocal"], lines["instrumental"], lambda step: step // 4)
-    vocal = set(lines["vocal"])
-    sung = {start for start, _, _ in vocal}
+    melody, _ = read_melody(folder, grid.sixteenth)
     return [
-        (
-            "vocal" if start in sung else "instrumental",
-            (grid.seconds(start), grid.seconds(end), pitch, MELODY_VELOCITY),
-        )
-        for start, end, pitch in merged
+        (line, (grid.seconds(start), grid.seconds(end), pitch, MELODY_VELOCITY))
+        for start, end, pitch, line in melody
     ]
 
 
 def compare_melody(audio, transcription):
-    melody = read_melody(transcription)
+    melody = recorded_melody(transcription)
     if not melody:
         raise ValueError(f"no melody in {transcription}")
     target = transcription / "melody_check.mp3"

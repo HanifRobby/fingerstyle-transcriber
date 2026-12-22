@@ -7,7 +7,7 @@ import numpy as np
 import pretty_midi
 from mir_eval import chord as chord_labels
 
-from fingerstyle_transcriber.lead_sheet import BeatGrid, read_rows
+from fingerstyle_transcriber.lead_sheet import BeatGrid, read_melody, read_rows
 from fingerstyle_transcriber.tools import SAMPLE_RATE
 
 VOCAL_OCTAVES = -1
@@ -16,6 +16,7 @@ SPECTRUM_SIZE = 1 << 15
 PHRASE_GAP_SECONDS = 1.0
 SHORTEST_PHRASE = 4
 SURE_AGREEMENT = 0.7
+LISTED_TIMES = 8
 LINE_AGREEMENT = 0.6
 
 MAJOR_SCALE = (0, 2, 4, 5, 7, 9, 11)
@@ -245,12 +246,20 @@ def describe_corrections(report):
                 *change["chord_notes_in_key"], *change["melody_notes_in_key"]
             )
         )
+    for line in ("instrumental", "vocal"):
+        times = [clock(n["start"]) for n in report["left_out_notes"] if n["line"] == line]
+        if times:
+            listed = ", ".join(list(dict.fromkeys(times))[:LISTED_TIMES])
+            lines.append(
+                f"left out {len(times)} {line} notes that overlap the melody, at {listed}"
+                + (", ... (all in corrections.json)" if len(set(times)) > LISTED_TIMES else "")
+            )
     return "\n".join(lines)
 
 
 def write_corrections(folder, samples, vocal=None, instrumental=None, keys=None):
     model = folder / "model"
-    beats = read_rows(model / "notation/song_beats.txt")
+    grid = BeatGrid(read_rows(model / "notation/song_beats.txt"))
 
     def read_spans(name, kind=str):
         return [(float(a), float(b), kind(value)) for a, b, value in read_rows(model / name)]
@@ -289,7 +298,6 @@ def write_corrections(folder, samples, vocal=None, instrumental=None, keys=None)
         chords = read_spans("notation/song_chords.txt")
         final_keys, changes = correct_keys(raw_keys, sections, chords, melody)
     else:
-        grid = BeatGrid(beats)
         if keys[-1][0] > len(grid.bar_starts):
             raise ValueError(f"the song has {len(grid.bar_starts)} bars")
         starts = [grid.times[grid.bar_starts[bar - 1]] for bar, _ in keys]
@@ -305,6 +313,12 @@ def write_corrections(folder, samples, vocal=None, instrumental=None, keys=None)
     write_rows(folder / "notation/song_keys.txt", final_keys)
     for name in ("song_beats.txt", "song_chords.txt", "song_structures.txt"):
         write_rows(folder / "notation" / name, read_rows(model / "notation" / name))
+
+    _, left_out = read_melody(folder, grid.sixteenth)
+    report["left_out_notes"] = [
+        {"start": round(grid.seconds(start), 2), "pitch": pitch, "line": line}
+        for start, _, pitch, line in left_out
+    ]
 
     midi = pretty_midi.PrettyMIDI(str(model / "transcription.mid"))
     for track in midi.instruments:
