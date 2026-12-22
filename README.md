@@ -31,7 +31,7 @@ uv sync
    uv run python -m fingerstyle_transcriber song.m4a output/song
    ```
 
-   The folder receives the lead sheet as MusicXML and PDF, a MIDI file and `corrections.json`. The model writes vocals one octave high, and sometimes instrumental melodies too. The program corrects this, along with key labels that contradict both chords and melody, and prints each decision. The unchanged model output stays in `output/song/model`.
+   The folder receives the lead sheet as MusicXML and PDF, a MIDI file and `corrections.json`. The model writes vocals one octave high, and sometimes instrumental melodies too. The program corrects this, along with key labels that contradict both chords and melody, and prints each decision. Notes it leaves out because two lines overlap are listed in `corrections.json`. The unchanged model output stays in `output/song/model`.
 
 2. **Listen and check.** This mixes the song with the transcribed melody in `output/song/melody_check.mp3`.
 
@@ -45,7 +45,7 @@ uv sync
    uv run python -m fingerstyle_transcriber song.m4a output/song --score-only --vocal-octaves -1 --instrumental-octaves 0 --keys 1=B,18=F#m
    ```
 
-4. **Arrange.** The tab is written as MusicXML, PDF, Guitar Pro, MIDI, text and MP3. Every tuning, capo and transposition is compared unless you choose with `--tuning`, `--capo` and `--transpose`. Add `--bars 1-8` for a part of the song.
+4. **Arrange.** The tab is written as MusicXML, PDF, Guitar Pro, MIDI, text and MP3. Every tuning, capo and transposition is compared unless you choose with `--tuning`, `--capo` and `--transpose`. Add `--bars 1-8` for a part of the song. When only the vocal or only the instrumental line pushes the hand high up the neck, the command names the octave option that gives an easier tab.
 
    ```sh
    uv run python -m fingerstyle_transcriber.arrange output/song output/song/tab
@@ -59,7 +59,7 @@ uv sync
 
 ## Limits
 
-- The arranger needs one meter in quarter notes, such as 4/4 or 3/4, in the bars it arranges.
+- The arranger needs a song that is mostly in quarter notes, such as 4/4 or 3/4. Single irregular bars are kept, but a song in 6/8 is refused.
 - The transcription makes mistakes. Check the melody, chords and keys by ear before using a tab.
 - Playability is checked by rules for hand position, stretch and speed, not by a guitarist.
 
