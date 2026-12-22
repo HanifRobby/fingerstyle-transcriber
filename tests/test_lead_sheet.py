@@ -4,6 +4,7 @@ from fingerstyle_transcriber.lead_sheet import (
     BeatGrid,
     build_part,
     merge_melodies,
+    read_grid,
     rest_gaps,
     spell,
     write_lead_sheet,
@@ -108,10 +109,23 @@ def test_rests_split_at_barlines():
     assert rest_gaps([(1, 2)], [0, 4, 8]) == [(0, 1), (2, 4), (4, 8)]
 
 
-def test_a_leading_fragment_in_another_meter_is_dropped():
-    rows = [[0.01, 1, 1, 8], *([0.4 + i / 2, i % 4 + 1, 4, 4] for i in range(9))]
+@pytest.mark.parametrize(
+    ("first_note", "meters", "offset"),
+    [(0.25, ["3/8", "4/4", "4/4"], 0.5), (0.74, ["4/4", "4/4"], 0), (2, ["4/4", "4/4"], 5 / 2)],
+)
+def test_a_leading_fragment_stays_only_as_a_pickup(tmp_path, first_note, meters, offset):
+    fragment = [(i / 4, i + 1, 3, 8) for i in range(3)]
+    beats = [*fragment, *((0.75 + i / 2, i % 4 + 1, 4, 4) for i in range(9))]
+    (tmp_path / "notation").mkdir()
+    for name, rows in {
+        "notation/song_beats.txt": beats,
+        "melody_vocal.lab": [(first_note, first_note + 0.25, 60)],
+        "melody_instrumental.lab": [],
+    }.items():
+        text = "\n".join("\t".join(map(str, row)) for row in rows)
+        (tmp_path / name).write_text(text, encoding="utf-8")
 
-    grid = BeatGrid(rows)
+    grid = read_grid(tmp_path)
 
-    assert grid.meters == ["4/4", "4/4"]
-    assert grid.times[0] == 0.4
+    assert grid.meters == meters
+    assert grid.sixteenth(first_note) == offset * 4

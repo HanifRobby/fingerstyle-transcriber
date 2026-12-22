@@ -24,7 +24,7 @@ from fingerstyle_transcriber.arrangement import (
     blocked_events,
 )
 from fingerstyle_transcriber.fretboard import DROP_D_TUNING, STANDARD_TUNING, Guitar
-from fingerstyle_transcriber.lead_sheet import BeatGrid, read_melody, read_rows, render_pdf
+from fingerstyle_transcriber.lead_sheet import read_grid, read_melody, read_rows, render_pdf
 from fingerstyle_transcriber.notation import TUNING_NAMES, Key, Sheet, ascii_tab, expected_notes
 from fingerstyle_transcriber.playability import bar_and_beat, find_violations, measure
 from fingerstyle_transcriber.tab_export import (
@@ -49,7 +49,7 @@ LOWEST_OCTAVES = -2
 
 
 def read_song(folder, first_bar=1, last_bar=None):
-    grid = BeatGrid(read_rows(folder / "notation/song_beats.txt"))
+    grid = read_grid(folder)
     last_bar = last_bar or len(grid.bar_starts)
     if last_bar > len(grid.bar_starts):
         raise ValueError(f"the song has {len(grid.bar_starts)} bars")
@@ -249,7 +249,7 @@ def octave_hint(arrangement, octaves, highest=HIGH_FRET):
 
 def write_recording(choice, transcription, folder):
     arrangement, (_, _, transpose) = choice
-    grid = BeatGrid(read_rows(transcription / "notation/song_beats.txt"))
+    grid = read_grid(transcription)
     content = {"transpose": transpose, "notes": recorded_notes(arrangement, grid)}
     (folder / "recording.json").write_text(json.dumps(content), encoding="utf-8")
 

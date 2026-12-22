@@ -41,7 +41,6 @@ def drop_leading_fragment(rows):
 
 class BeatGrid:
     def __init__(self, rows):
-        rows = drop_leading_fragment(rows)
         self.times = [float(row[0]) for row in rows]
         positions, meter_counts, units = zip(*[map(int, row[1:]) for row in rows], strict=True)
         self.last_beat = len(rows) - 1
@@ -101,6 +100,18 @@ class BeatGrid:
         return min(self.barlines[:-1], key=lambda barline: abs(barline - self.offset(step)))
 
 
+def read_grid(folder):
+    rows = read_rows(folder / "notation/song_beats.txt")
+    full, trimmed = BeatGrid(rows), BeatGrid(drop_leading_fragment(rows))
+    onsets = [
+        full.sixteenth(float(row[0]))
+        for name in ("vocal", "instrumental")
+        for row in read_rows(folder / f"melody_{name}.lab")
+    ]
+    has_pickup = min(onsets, default=float("inf")) < full.sixteenth(trimmed.times[0])
+    return full if has_pickup else trimmed
+
+
 def merge_melodies(vocal, instrumental):
     fills = [n for n in instrumental if not any(a < n[1] and n[0] < b for a, b, _ in vocal)]
     lines = [(note, "vocal") for note in vocal] + [(note, "instrumental") for note in fills]
@@ -156,16 +167,14 @@ def spell(midi, sharps):
 
 
 def build_part(folder):
-    grid = BeatGrid(read_rows(folder / "notation/song_beats.txt"))
+    grid = read_grid(folder)
     part = stream.Part()
 
     def read_spans(name):
         rows = read_rows(folder / name)
         return [(grid.step(float(a)), grid.step(float(b)), value) for a, b, value in rows]
 
-    beat_length = note.Note(quarterLength=grid.beat_quarters[0]).duration
-    bpm = round(60 / float(np.median(np.diff(grid.times))))
-    part.insert(0, tempo.MetronomeMark(number=bpm, referent=beat_length))
+    part.insert(0, tempo.MetronomeMark(number=round(60 / grid.quarter_seconds())))
 
     for index, ratio in enumerate(grid.meters):
         if index == 0 or ratio != grid.meters[index - 1]:

@@ -7,7 +7,7 @@ import numpy as np
 import pretty_midi
 
 from fingerstyle_transcriber.corrections import clock
-from fingerstyle_transcriber.lead_sheet import BeatGrid, read_melody, read_rows
+from fingerstyle_transcriber.lead_sheet import read_grid, read_melody
 from fingerstyle_transcriber.tab_export import STEEL_GUITAR
 from fingerstyle_transcriber.tools import (
     SetupError,
@@ -101,7 +101,7 @@ def busiest_window(starts, seconds):
 
 
 def recorded_melody(folder):
-    grid = BeatGrid(read_rows(folder / "notation/song_beats.txt"))
+    grid = read_grid(folder)
     melody, _ = read_melody(folder, grid.sixteenth)
     return [
         (line, (grid.seconds(start), grid.seconds(end), pitch, MELODY_VELOCITY))

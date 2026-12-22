@@ -7,7 +7,7 @@ import numpy as np
 import pretty_midi
 from mir_eval import chord as chord_labels
 
-from fingerstyle_transcriber.lead_sheet import BeatGrid, read_melody, read_rows
+from fingerstyle_transcriber.lead_sheet import read_grid, read_melody, read_rows
 from fingerstyle_transcriber.tools import SAMPLE_RATE
 
 VOCAL_OCTAVES = -1
@@ -259,7 +259,7 @@ def describe_corrections(report):
 
 def write_corrections(folder, samples, vocal=None, instrumental=None, keys=None):
     model = folder / "model"
-    grid = BeatGrid(read_rows(model / "notation/song_beats.txt"))
+    grid = read_grid(model)
 
     def read_spans(name, kind=str):
         return [(float(a), float(b), kind(value)) for a, b, value in read_rows(model / name)]
