@@ -281,6 +281,8 @@ def write_corrections(folder, samples, vocal=None, instrumental=None, keys=None)
         write_rows(folder / f"melody_{line}.lab", moved)
 
     raw_keys = read_spans("notation/song_keys.txt")
+    if keys is None and not raw_keys:
+        raise ValueError("the model found no key; set it by hand, for example --keys 1=C")
     if keys is None:
         melody = read_spans("melody_vocal.lab", int) + read_spans("melody_instrumental.lab", int)
         sections = read_spans("notation/song_structures.txt")
@@ -291,7 +293,7 @@ def write_corrections(folder, samples, vocal=None, instrumental=None, keys=None)
         if keys[-1][0] > len(grid.bar_starts):
             raise ValueError(f"the song has {len(grid.bar_starts)} bars")
         starts = [grid.times[grid.bar_starts[bar - 1]] for bar, _ in keys]
-        ends = [*starts[1:], raw_keys[-1][1]]
+        ends = [*starts[1:], grid.times[-1]]
         final_keys = [(a, b, name) for a, b, (_, name) in zip(starts, ends, keys, strict=True)]
         changes = []
     report["keys"] = {

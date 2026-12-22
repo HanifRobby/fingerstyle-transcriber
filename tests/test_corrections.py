@@ -183,3 +183,13 @@ def test_choices_by_hand_win(model_folder):
 def test_a_key_after_the_last_bar_is_refused(model_folder):
     with pytest.raises(ValueError, match="10 bars"):
         write_corrections(model_folder, None, 0, 0, [(1, "D:major"), (30, "E:minor")])
+
+
+def test_a_missing_key_has_to_be_set_by_hand(model_folder):
+    (model_folder / "model/notation/song_keys.txt").write_text("")
+
+    with pytest.raises(ValueError, match="--keys 1=C"):
+        write_corrections(model_folder, None, 0, 0)
+
+    report = write_corrections(model_folder, None, 0, 0, [(1, "C:major")])
+    assert report["keys"]["keys"] == [[0.0, 20.0, "C:major"]]
