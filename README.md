@@ -13,6 +13,21 @@ It identifies the melody, chords and rhythm of a recording, then arranges them f
 - MuseScore for score rendering
 - FFmpeg for audio decoding
 
+## Getting Started
+
+Requirements:
+
+- [uv](https://docs.astral.sh/uv/) and FFmpeg on the PATH
+- An NVIDIA GPU with CUDA 12.6 support and about 4 GB of free VRAM
+- Windows with MuseScore 4 in its default location
+
+```sh
+uv sync
+uv run python -m fingerstyle_transcriber song.m4a output/song
+```
+
+The first run downloads about 2.8 GB of model weights. The output folder receives the lead sheet as `lead_sheet.musicxml` and `lead_sheet.pdf`, with the MIDI, ABC and annotation files.
+
 ## License
 
 The source code is released under the [MIT License](LICENSE).
