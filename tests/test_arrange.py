@@ -7,6 +7,7 @@ from fingerstyle_transcriber.arrangement import (
     Chord,
     MelodyNote,
     Song,
+    arrange,
     blocked_events,
 )
 from fingerstyle_transcriber.fretboard import Guitar
@@ -84,3 +85,13 @@ def test_the_moment_without_a_fingering_is_found():
     song = Song(melody, (chord,), 16, 90)
 
     assert [event.step for event in blocked_events(song, Guitar(), ArrangerSettings())] == [4, 6]
+
+
+def test_the_last_chord_lasts_until_the_end_of_the_last_bar(transcription):
+    chords = transcription / "notation/song_chords.txt"
+    chords.write_text("0\t1\tN\n1\t3\tD:maj\n3\t4.2\tBb:maj", encoding="utf-8")
+
+    song, _, _ = read_song(transcription)
+
+    assert song.chords[-1].end == song.end
+    assert arrange(song, Guitar(), ArrangerSettings()) is not None

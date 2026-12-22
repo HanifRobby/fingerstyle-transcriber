@@ -1,7 +1,9 @@
 import argparse
 import json
+import os
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 from functools import partial
 from itertools import pairwise, product
 from pathlib import Path
@@ -88,7 +90,6 @@ def read_song(folder, first_bar=1, last_bar=None):
         if stop <= first or start >= end:
             continue
         start = start if chords else min(start, 0)
-        stop = end if stop >= end - 1 else stop
         if label == NO_CHORD:
             chords.append(Chord(start, stop, 0, NO_CHORD, frozenset(), 0))
             continue
@@ -97,6 +98,8 @@ def read_song(folder, first_bar=1, last_bar=None):
         tones = frozenset((root + int(step)) % 12 for step in np.flatnonzero(intervals))
         kind = label.split(":")[1].split("/")[0]
         chords.append(Chord(start, stop, root, kind, tones, (root + bass) % 12))
+
+    chords[-1] = replace(chords[-1], end=end)
 
     keys = []
     for start, name in read_marks("notation/song_keys.txt"):
@@ -148,6 +151,11 @@ def arrange_option(song, option):
     return arrange(song.transposed(transpose), Guitar(tuning, capo), ArrangerSettings())
 
 
+def worker_pool():
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+    return ProcessPoolExecutor(WORKERS)
+
+
 def blocked_option(song, option):
     tuning, capo, transpose = option
     return blocked_events(song.transposed(transpose), Guitar(tuning, capo), ArrangerSettings())
@@ -157,7 +165,7 @@ def explain_failure(song, options):
     options = list(
         {transpose: (*rest, transpose) for *rest, transpose in reversed(options)}.values()
     )
-    with ProcessPoolExecutor(WORKERS) as pool:
+    with worker_pool() as pool:
         blocked = list(pool.map(partial(blocked_option, song), options))
     events, (tuning, capo, transpose) = min(
         zip(blocked, options, strict=True), key=lambda pair: len(pair[0])
@@ -179,7 +187,7 @@ def explain_failure(song, options):
 
 
 def rank_options(song, options):
-    with ProcessPoolExecutor(WORKERS) as pool:
+    with worker_pool() as pool:
         arrangements = pool.map(partial(arrange_option, song), options)
         playable = [(a, o) for a, o in zip(arrangements, options, strict=True) if a]
     return sorted(playable, key=lambda pair: pair[0].cost)
