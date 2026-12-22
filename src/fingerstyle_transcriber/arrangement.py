@@ -1,6 +1,6 @@
 from bisect import bisect_right
 from dataclasses import dataclass, field, replace
-from itertools import product
+from itertools import pairwise, product
 
 import numpy as np
 
@@ -19,6 +19,7 @@ from fingerstyle_transcriber.fretboard import (
 STEPS_PER_BEAT = 4
 STEPS_PER_EIGHTH = 2
 MELODY, BASS, INNER = "melody", "bass", "inner"
+NO_CHORD = "N"
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,7 @@ class ArrangerSettings:
     missing_inner_note_cost: float = 1.5
     missing_chord_tone_cost: float = 1.0
     repeated_fill_cost: float = 0.8
+    changed_repeat_cost: float = 2.0
     split_melody_step_cost: float = 1.5
     melody_step_interval: int = 2
     shortened_note_cost: float = 3.0
@@ -53,8 +55,10 @@ class ArrangerSettings:
 
     bass_strings: int = 4
     lowest_inner_string: int = 2
+    lowest_fill_ceiling: int = 57
     downbeat_inner_notes: int = 2
     chord_change_inner_notes: int = 1
+    closing_inner_notes: int = 3
     busy_melody_onsets_per_beat: int = 3
     grips_per_position: int = 3
     grips_per_event: int = 300
@@ -92,6 +96,7 @@ class Song:
     end: int
     bpm: float
     beats_per_bar: int = 4
+    first_bar: int = 1
 
     @property
     def steps_per_bar(self):
@@ -149,12 +154,14 @@ class Arrangement:
     notes: tuple
     hands: tuple
     cost: float
-    shortened: int
+    shortened: tuple
 
 
 def plan_events(song, settings):
     onsets = [n.start for n in song.melody]
-    steps = sorted({*onsets, *range(0, song.end, STEPS_PER_EIGHTH)})
+    last_bar = song.end - song.steps_per_bar
+    closing_step = last_bar if max(onsets) < last_bar else song.end
+    steps = sorted({*onsets, *range(0, min(song.end, closing_step + 1), STEPS_PER_EIGHTH)})
     changes = {chord.start for chord in song.chords}
     strong = song.steps_per_bar // 2
     events = []
@@ -164,7 +171,9 @@ def plan_events(song, settings):
         melody = next((n for n in song.melody if n.start <= step < n.end), None)
         previous = [n for n in song.melody if n.start <= step]
         ceiling = (previous or song.melody)[-1 if previous else 0].pitch
-        has_accompaniment = step >= 0 and step % STEPS_PER_EIGHTH == 0
+        if melody is None:
+            ceiling = max(ceiling, settings.lowest_fill_ceiling)
+        has_accompaniment = step >= 0 and step % STEPS_PER_EIGHTH == 0 and len(chord.tones) > 0
         bass_onset = has_accompaniment and (step in changes or step % strong == 0)
 
         beat = step - step % STEPS_PER_BEAT
@@ -174,7 +183,9 @@ def plan_events(song, settings):
         )
         inner_notes = 0
         if has_accompaniment:
-            if step % song.steps_per_bar == 0:
+            if step == closing_step:
+                inner_notes = settings.closing_inner_notes
+            elif step % song.steps_per_bar == 0:
                 inner_notes = settings.downbeat_inner_notes
             elif step in changes:
                 inner_notes = settings.chord_change_inner_notes
@@ -329,7 +340,8 @@ class Candidates:
     def __init__(self, event, guitar, settings, cache):
         self.event = event
         scored = []
-        for with_bass in (True,) if event.bass_onset else (True, False):
+        bass_choices = (True, False) if event.chord.tones else (False,)
+        for with_bass in (True,) if event.bass_onset else bass_choices:
             chord = (event.chord.tones, event.chord.bass)
             kind = (event.bass_onset, event.is_accompanied, with_bass)
             key = (*chord, event.melody_pitch, event.ceiling, *kind)
@@ -392,42 +404,72 @@ def transition_costs(before, after, seconds, settings):
         shortened += (before.inner[:, None] & ~still_free).sum(axis=2)
 
     steps = after.event.step - before.event.step
-    if before.event.step >= 0:
+    if before.event.step >= 0 and before.event.chord.tones:
         silent = settings.silent_bass_cost_per_step * steps
         costs += np.where(before.bass.any(axis=1), 0, silent)[:, None]
 
     return costs + settings.shortened_note_cost * shortened
 
 
+def repeated_events(events, steps_per_bar):
+    bars = {}
+    for index, event in enumerate(events):
+        bars.setdefault(event.step // steps_per_bar, []).append(index)
+
+    first_bars, repeats = {}, []
+    for indexes in bars.values():
+        content = tuple(
+            replace(
+                events[index],
+                step=events[index].step % steps_per_bar,
+                chord=replace(events[index].chord, start=0, end=0),
+                melody=(events[index].melody_pitch, events[index].melody_onset),
+            )
+            for index in indexes
+        )
+        repeats += zip(first_bars.setdefault(content, indexes), indexes, strict=True)
+
+    return [(first, later) for first, later in repeats if first != later]
+
+
 def find_grips(song, guitar, settings):
     grips_cache = {}
-    columns = [
-        Candidates(event, guitar, settings, grips_cache) for event in plan_events(song, settings)
-    ]
+    events = plan_events(song, settings)
+    columns = [Candidates(event, guitar, settings, grips_cache) for event in events]
     if not all(column.grips for column in columns):
         return None
 
+    chosen, cost = cheapest_path(columns, song, settings)
+    repeats = repeated_events(events, song.steps_per_bar)
+    if np.isfinite(cost) and repeats:
+        for first, later in repeats:
+            preferred = columns[first].grips[chosen[first]]
+            differs = np.array([grip != preferred for grip in columns[later].grips])
+            columns[later].costs += settings.changed_repeat_cost * differs
+        chosen, cost = cheapest_path(columns, song, settings)
+    if not np.isfinite(cost):
+        return None
+
+    path = [
+        (column.event, column.grips[index], column.plucked[index])
+        for column, index in zip(columns, chosen, strict=True)
+    ]
+    return path, cost
+
+
+def cheapest_path(columns, song, settings):
     totals, trail = columns[0].costs, []
-    for before, after in zip(columns, columns[1:], strict=False):
+    for before, after in pairwise(columns):
         seconds = song.seconds(after.event.step - before.event.step)
         paths = totals[:, None] + transition_costs(before, after, seconds, settings)
         best = paths.argmin(axis=0)
         trail.append(best)
         totals = paths[best, np.arange(len(best))] + after.costs
 
-    choice = int(totals.argmin())
-    cost = float(totals[choice])
-    if not np.isfinite(cost):
-        return None
-
-    chosen = [choice]
+    chosen = [int(totals.argmin())]
     for best in reversed(trail):
         chosen.append(int(best[chosen[-1]]))
-    path = [
-        (column.event, column.grips[index], column.plucked[index])
-        for column, index in zip(columns, reversed(chosen), strict=True)
-    ]
-    return path, cost
+    return chosen[::-1], float(totals.min())
 
 
 def ring_end(path, index, string, limit):
@@ -453,7 +495,7 @@ def arrange(song, guitar, settings):
 
     path, cost = found
     bass_onsets = [event.step for event, _, _ in path if event.bass_onset] + [song.end]
-    notes, shortened = [], 0
+    notes, shortened = [], []
 
     def add(event, grip, string, end, role):
         fret = grip.frets[string]
@@ -466,12 +508,13 @@ def arrange(song, guitar, settings):
         if event.bass_onset:
             nominal = bass_onsets[bisect_right(bass_onsets, event.step)]
             end = ring_end(path, index, grip.bass, nominal)
-            shortened += end < nominal
+            shortened += [event.step] * (end < nominal)
             add(event, grip, grip.bass, end, BASS)
         for string in plucked:
             end = ring_end(path, index, string, event.chord.end)
-            shortened += end < min(event.step + STEPS_PER_EIGHTH, event.chord.end)
+            is_cut = end < min(event.step + STEPS_PER_EIGHTH, event.chord.end)
+            shortened += [event.step] * is_cut
             add(event, grip, string, end, INNER)
 
     hands = tuple((event.step, grip) for event, grip, _ in path)
-    return Arrangement(song, guitar, tuple(notes), hands, cost, shortened)
+    return Arrangement(song, guitar, tuple(notes), hands, cost, tuple(shortened))

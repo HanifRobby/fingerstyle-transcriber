@@ -7,7 +7,7 @@ import pretty_midi
 from guitarpro import models as gp
 from music21 import pitch
 
-from fingerstyle_transcriber.arrangement import BASS, INNER, MELODY, STEPS_PER_BEAT
+from fingerstyle_transcriber.arrangement import BASS, INNER, MELODY, NO_CHORD, STEPS_PER_BEAT
 from fingerstyle_transcriber.fretboard import STRING_COUNT
 from fingerstyle_transcriber.lead_sheet import CHORD_KINDS, MUSESCORE, spell
 from fingerstyle_transcriber.notation import (
@@ -16,6 +16,7 @@ from fingerstyle_transcriber.notation import (
     chord_names,
     chord_suffix,
     pitch_name,
+    system_starts,
     voice_items,
 )
 
@@ -76,7 +77,8 @@ def write_gp5(arrangement, sheet, path):
     names = chord_names(song, sheet)
     bars = bar_lines(song)
     voices = [voice_items(arrangement, is_melody) for is_melody in (True, False)]
-    key_signature = next(k for k in gp.KeySignature if k.value == (sheet.fifths, 0))
+    signatures = {signature.value: signature for signature in gp.KeySignature}
+    sections = dict(sheet.sections)
     start = gp.Duration.quarterTime
     document.measureHeaders, track.measures = [], []
 
@@ -85,8 +87,13 @@ def write_gp5(arrangement, sheet, path):
         if left < 0:
             signature = gp.TimeSignature(right - left, gp.Duration(16))
         header = gp.MeasureHeader(
-            number=index + 1, start=start, timeSignature=signature, keySignature=key_signature
+            number=index + 1,
+            start=start,
+            timeSignature=signature,
+            keySignature=signatures[sheet.shape_key(left).fifths, 0],
         )
+        if left in sections:
+            header.marker = gp.Marker(f"{sections[left]}: {sheet.shape_statement(left)}")
         measure = gp.Measure(track, header)
         for voice, items in reversed(list(zip(measure.voices, voices, strict=True))):
             for item in items[index]:
@@ -131,7 +138,8 @@ def element(parent, tag, content=None, **attributes):
 
 
 def write_musicxml(arrangement, sheet, path):
-    song, guitar = arrangement.song, arrangement.guitar
+    song = arrangement.song
+    sections = dict(sheet.sections)
     root = ElementTree.Element("score-partwise", version="4.0")
     element(element(root, "work"), "work-title", sheet.title)
     part_list = element(root, "part-list")
@@ -140,24 +148,33 @@ def write_musicxml(arrangement, sheet, path):
     part = element(root, "part", id="P1")
     voices = [voice_items(arrangement, is_melody) for is_melody in (True, False)]
     bars = bar_lines(song)
+    new_systems = system_starts(list(pairwise(bars)), sections)
 
     for index, (left, right) in enumerate(pairwise(bars)):
-        measure = element(part, "measure", number=str(index if bars[0] < 0 else index + 1))
+        number = song.first_bar + left // song.steps_per_bar
+        measure = element(part, "measure", number=str(number))
         if left < 0:
             measure.set("implicit", "yes")
         if index == 0:
             add_attributes(measure, arrangement, sheet)
-            add_directions(measure, arrangement, sheet)
+            add_tempo(measure, song.bpm)
+            add_words(measure, sheet.instructions)
+        elif sheet.shape_key(left) != sheet.shape_key(bars[index - 1]):
+            signature = element(element(measure, "attributes"), "key")
+            element(signature, "fifths", sheet.shape_key(left).fifths)
+        if index > 0 and left in new_systems:
+            element(measure, "print").set("new-system", "yes")
+        if left in sections:
+            add_section(measure, sections[left], sheet.shape_statement(left))
         for chord in song.chords:
             if left <= chord.start < right or (index == 0 and chord.start < left < chord.end):
-                shape = chord.transposed(-guitar.capo)
-                add_harmony(measure, shape, max(0, chord.start - left), sheet.fifths)
+                add_harmony(measure, chord, max(0, chord.start - left), sheet)
         for staff in (1, 2):
             for voice in (1, 2):
                 if (staff, voice) != (1, 1):
                     element(element(measure, "backup"), "duration", right - left)
                 for item in voices[voice - 1][index]:
-                    add_item(measure, item, staff, voice, guitar, sheet.fifths)
+                    add_item(measure, item, staff, voice, sheet)
 
     ElementTree.indent(root)
     ElementTree.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
@@ -167,7 +184,7 @@ def add_attributes(measure, arrangement, sheet):
     guitar = arrangement.guitar
     attributes = element(measure, "attributes")
     element(attributes, "divisions", STEPS_PER_BEAT)
-    element(element(attributes, "key"), "fifths", sheet.fifths)
+    element(element(attributes, "key"), "fifths", sheet.shape_key(0).fifths)
     time = element(attributes, "time")
     element(time, "beats", arrangement.song.beats_per_bar)
     element(time, "beat-type", 4)
@@ -193,20 +210,35 @@ def add_attributes(measure, arrangement, sheet):
         element(element(attributes, "transpose"), "chromatic", guitar.capo)
 
 
-def add_directions(measure, arrangement, sheet):
+def add_direction(measure):
     direction = element(measure, "direction", placement="above")
-    element(element(direction, "direction-type"), "words", sheet.instructions)
+    kind = element(direction, "direction-type")
     element(direction, "staff", 1)
+    return direction, kind
 
-    direction = element(measure, "direction", placement="above")
-    metronome = element(element(direction, "direction-type"), "metronome")
+
+def add_words(measure, text):
+    _, kind = add_direction(measure)
+    element(kind, "words", text)
+
+
+def add_section(measure, name, statement):
+    _, kind = add_direction(measure)
+    element(kind, "rehearsal", name)
+    add_words(measure, statement)
+
+
+def add_tempo(measure, bpm):
+    direction, kind = add_direction(measure)
+    metronome = element(kind, "metronome")
     element(metronome, "beat-unit", "quarter")
-    element(metronome, "per-minute", round(arrangement.song.bpm))
-    element(direction, "staff", 1)
-    element(direction, "sound", tempo=str(round(arrangement.song.bpm)))
+    element(metronome, "per-minute", round(bpm))
+    element(direction, "sound", tempo=str(round(bpm)))
 
 
-def add_harmony(measure, chord, offset, fifths):
+def add_harmony(measure, chord, offset, sheet):
+    shape = chord.transposed(-sheet.guitar.capo)
+    fifths = sheet.shape_key(chord.start).fifths
     harmony = element(measure, "harmony", placement="above")
 
     def add_pitch(tag, pitch_class):
@@ -216,16 +248,19 @@ def add_harmony(measure, chord, offset, fifths):
         if len(name) > 1:
             element(parent, f"{tag}-alter", 1 if name[1] == "#" else -1)
 
-    add_pitch("root", chord.root)
-    kind = CHORD_KINDS[chord.kind]
-    element(harmony, "kind", MUSICXML_KINDS.get(kind, kind), text=chord_suffix(chord.kind))
-    if chord.bass != chord.root:
-        add_pitch("bass", chord.bass)
+    add_pitch("root", shape.root)
+    if chord.kind == NO_CHORD:
+        element(harmony, "kind", "none", text="N.C.")
+    else:
+        kind = CHORD_KINDS[chord.kind]
+        element(harmony, "kind", MUSICXML_KINDS.get(kind, kind), text=chord_suffix(chord.kind))
+    if shape.bass != shape.root:
+        add_pitch("bass", shape.bass)
     element(harmony, "offset", offset)
     element(harmony, "staff", 1)
 
 
-def add_item(measure, item, staff, voice, guitar, fifths):
+def add_item(measure, item, staff, voice, sheet):
     name, dotted = NOTE_VALUES[item.length]
     voice_number = voice + 4 * (staff - 1)
 
@@ -238,7 +273,7 @@ def add_item(measure, item, staff, voice, guitar, fifths):
         else:
             if index:
                 element(entry, "chord")
-            written = spell(note.pitch - guitar.capo, fifths)
+            written = spell(note.pitch - sheet.guitar.capo, sheet.shape_key(item.start).fifths)
             pitch = element(entry, "pitch")
             element(pitch, "step", written.step)
             if written.alter:
