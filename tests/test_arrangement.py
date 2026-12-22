@@ -6,12 +6,14 @@ from fingerstyle_transcriber.arrangement import (
     BASS,
     INNER,
     MELODY,
+    NO_CHORD,
     ArrangerSettings,
     Chord,
     MelodyNote,
     Song,
     arrange,
     plan_events,
+    repeated_events,
 )
 from fingerstyle_transcriber.fretboard import DROP_D_TUNING, Guitar
 from fingerstyle_transcriber.playability import find_violations, measure, missing_melody
@@ -123,7 +125,7 @@ def test_validator_reports_too_many_plucked_strings_and_fingers(arrangement):
 
 
 def test_measurements_describe_the_arrangement(arrangement):
-    numbers = measure(arrangement, SETTINGS.limits)
+    numbers = measure(arrangement, [], -2, 32)
 
     assert numbers["melody_notes_kept"] == numbers["melody_notes"] == 10
     assert numbers["bass_notes_matching"] == numbers["bass_notes"] == 4
@@ -152,6 +154,73 @@ def test_notes_cut_by_a_far_melody_note_are_counted():
     melody = (MelodyNote(0, 4, 53), MelodyNote(8, 16, 82))
     arrangement = arrange(Song(melody, (chord,), 16, 60), Guitar(), SETTINGS)
 
-    assert arrangement.shortened > 0
+    assert len(arrangement.shortened) > 0
     assert missing_melody(arrangement) == []
+    assert find_violations(arrangement, SETTINGS.limits) == []
+
+
+def test_section_measurements_add_up_to_the_whole(arrangement):
+    whole = measure(arrangement, [("rule", 20)], -2, 32)
+    parts = [measure(arrangement, [("rule", 20)], *span) for span in ((-2, 16), (16, 32))]
+
+    assert [part["rule_violations"] for part in parts] == [0, 1]
+    assert [part["bars"] for part in parts] == [[1, 1], [2, 2]]
+    for name in ("melody_notes", "bass_notes", "position_shifts_per_bar", "chord_tone_coverage"):
+        assert parts[0][name] + parts[1][name] == whole[name]
+
+
+def test_a_bar_without_a_chord_has_only_melody(song):
+    silent = Chord(-4, 16, 0, NO_CHORD, frozenset(), 0)
+    arrangement = arrange(replace(song, chords=(silent, *song.chords[2:])), Guitar(), SETTINGS)
+    opening = [note for note in arrangement.notes if note.start < 16]
+
+    assert {note.role for note in opening} == {MELODY}
+    assert missing_melody(arrangement) == []
+
+
+def test_a_bar_without_melody_keeps_moving(song):
+    longer = replace(song, chords=(*song.chords, major(32, 64, 0)), end=64)
+    onsets = {note.start for note in arrange(longer, Guitar(), SETTINGS).notes}
+
+    assert set(range(32, 48, 2)) <= onsets
+
+
+def test_a_last_bar_without_melody_is_one_ringing_chord(song):
+    longer = replace(song, chords=(*song.chords, major(32, 48, 0)), end=48)
+    closing = [n for n in arrange(longer, Guitar(), SETTINGS).notes if n.start >= 32]
+
+    assert {(note.start, note.end) for note in closing} == {(32, 48)}
+    assert len(closing) >= 3
+
+
+def test_repeated_bars_get_the_same_grips():
+    verse = [(0, 4, 67), (4, 8, 64), (8, 14, 72), (16, 20, 71), (20, 32, 67)]
+    middle = [(32, 40, 76), (40, 48, 74)]
+    melody = [*verse, *middle, *((a + 48, b + 48, p) for a, b, p in verse)]
+    roots = (0, 7, 5, 0, 7)
+    chords = tuple(major(i * 16, i * 16 + 16, root) for i, root in enumerate(roots))
+    song = Song(tuple(MelodyNote(*note) for note in melody), chords, 80, 76)
+    hands = dict(arrange(song, Guitar(), SETTINGS).hands)
+
+    assert [hands[step] for step in hands if step < 32] == [
+        hands[step] for step in hands if step >= 48
+    ]
+
+
+def test_only_bars_with_equal_chords_and_melody_are_repeats():
+    chords = (major(0, 16, 0), major(16, 32, 7), major(32, 48, 0), major(48, 64, 0))
+    melody = tuple(MelodyNote(*n) for n in [(0, 4, 67), (16, 20, 67), (32, 36, 67), (48, 52, 69)])
+    events = plan_events(Song(melody, chords, 64, 76), SETTINGS)
+    pairs = [(events[a].step, events[b].step) for a, b in repeated_events(events, 16)]
+
+    assert pairs == [(step, step + 32) for step in range(0, 16, 2)]
+
+
+def test_fills_may_rise_above_a_low_melody_that_has_stopped():
+    chord = major(0, 16, 9)
+    song = Song((MelodyNote(0, 4, 52), MelodyNote(14, 16, 52)), (chord,), 16, 76)
+    arrangement = arrange(song, Guitar(), SETTINGS)
+    onsets = {note.start for note in arrangement.notes}
+
+    assert {4, 6, 8, 10, 12} <= onsets
     assert find_violations(arrangement, SETTINGS.limits) == []

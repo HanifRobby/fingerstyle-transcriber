@@ -1,7 +1,7 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 
-from fingerstyle_transcriber.arrangement import MELODY, STEPS_PER_BEAT
+from fingerstyle_transcriber.arrangement import MELODY, NO_CHORD, STEPS_PER_BEAT
 from fingerstyle_transcriber.fretboard import DROP_D_TUNING, STANDARD_TUNING, STRING_COUNT, Guitar
 
 TUNING_NAMES = {STANDARD_TUNING: "standard tuning", DROP_D_TUNING: "drop D tuning"}
@@ -41,55 +41,56 @@ class Item:
 
 
 @dataclass(frozen=True)
-class Sheet:
-    title: str
-    guitar: Guitar
+class Key:
+    start: int
     root: int
     mode: str
 
-    @property
-    def tuning_name(self):
-        return TUNING_NAMES[self.guitar.tuning]
-
-    @property
-    def key_name(self):
-        return f"{pitch_name(self.root, key_fifths(self.root, self.mode))} {self.mode}"
-
-    @property
-    def shape_root(self):
-        return (self.root - self.guitar.capo) % 12
+    def transposed(self, semitones):
+        return replace(self, root=(self.root + semitones) % 12)
 
     @property
     def fifths(self):
-        return key_fifths(self.shape_root, self.mode)
+        major_root = self.root if self.mode == "major" else self.root + 3
+        fifths = major_root * 7 % 12
+        return fifths - 12 if fifths > 6 else fifths
 
     @property
-    def shape_key_name(self):
-        return f"{pitch_name(self.shape_root, self.fifths)} {self.mode}"
+    def name(self):
+        return f"{pitch_name(self.root, self.fifths)} {self.mode}"
+
+
+@dataclass(frozen=True)
+class Sheet:
+    title: str
+    guitar: Guitar
+    keys: tuple
+    sections: tuple = ()
 
     @property
     def instructions(self):
-        return (
-            f"Capo {self.guitar.capo}, {self.tuning_name}. "
-            f"{self.shape_key_name} shapes sound in {self.key_name}. Let ring."
-        )
+        return f"Capo {self.guitar.capo}, {TUNING_NAMES[self.guitar.tuning]}. Let ring."
+
+    def sounding_key(self, step):
+        return next((key for key in reversed(self.keys) if key.start <= step), self.keys[0])
+
+    def shape_key(self, step):
+        return self.sounding_key(step).transposed(-self.guitar.capo)
+
+    def shape_statement(self, step):
+        return f"{self.shape_key(step).name} shapes, sounds in {self.sounding_key(step).name}"
 
     def chord_name(self, chord):
+        if chord.kind == NO_CHORD:
+            return "N.C."
         shape = chord.transposed(-self.guitar.capo)
-        name = pitch_name(shape.root, self.fifths) + chord_suffix(chord.kind)
-        if shape.bass == shape.root:
-            return name
-        return f"{name}/{pitch_name(shape.bass, self.fifths)}"
+        fifths = self.shape_key(chord.start).fifths
+        name = pitch_name(shape.root, fifths) + chord_suffix(chord.kind)
+        return name if shape.bass == shape.root else f"{name}/{pitch_name(shape.bass, fifths)}"
 
 
 def chord_suffix(kind):
     return CHORD_SUFFIXES.get(kind, kind)
-
-
-def key_fifths(root, mode):
-    major_root = root if mode == "major" else root + 3
-    fifths = major_root * 7 % 12
-    return fifths - 12 if fifths > 6 else fifths
 
 
 def pitch_name(pitch_class, fifths):
@@ -99,6 +100,20 @@ def pitch_name(pitch_class, fifths):
 def bar_lines(song):
     pickup = min(0, song.melody[0].start)
     return ([pickup] if pickup else []) + list(range(0, song.end + 1, song.steps_per_bar))
+
+
+def system_starts(bars, sections, bars_per_system=3):
+    cuts = [0]
+    for index, (left, _) in enumerate(bars):
+        if left in sections and index - cuts[-1] > 1:
+            cuts.append(index)
+
+    starts = set()
+    for first, last in pairwise([*cuts, len(bars)]):
+        count = last - first
+        systems = 1 if count == bars_per_system + 1 else -(-count // bars_per_system)
+        starts |= {bars[first + -(-count * i // systems)][0] for i in range(systems)}
+    return starts
 
 
 def split_length(position, length, is_rest=False):
@@ -182,32 +197,42 @@ def chord_names(song, sheet):
 
 def ascii_tab(arrangement, sheet, bars_per_line=2):
     song, guitar = arrangement.song, arrangement.guitar
-    header = (
-        f"{sheet.title}\n{sheet.instructions} {round(song.bpm)} BPM.\n"
-        "Frets count from the capo. One column is a sixteenth note.\n"
-    )
     bars = list(pairwise(bar_lines(song)))
-    pickup = 1 if bars[0][0] < 0 else 0
-    lines = [bars[:pickup]] if pickup else []
-    lines += [bars[i : i + bars_per_line] for i in range(pickup, len(bars), bars_per_line)]
+    sections = dict(sheet.sections)
     frets = {(note.start, note.string): str(note.fret) for note in arrangement.notes}
     names = chord_names(song, sheet)
-    blocks = [header]
+    blocks = [
+        f"{sheet.title}\n{sheet.instructions} {round(song.bpm)} BPM.\n"
+        "Frets count from the capo. One column is a sixteenth note."
+    ]
+
+    lines = []
+    for bar in bars:
+        is_full = not lines or lines[-1][0][0] < 0 or len(lines[-1]) == bars_per_line
+        if is_full or bar[0] in sections:
+            lines.append([])
+        lines[-1].append(bar)
 
     for line in lines:
-        chord_row = beat_row = "   "
+        rows = []
+        if line[0][0] in sections:
+            rows.append(f"[{sections[line[0][0]]}] {sheet.shape_statement(line[0][0])}\n")
+        numbers = chords = beats = "   "
         for left, right in line:
+            width = (right - left) * 3 + 2
+            numbers += f"Bar {song.first_bar + left // song.steps_per_bar}".ljust(width)
             chord_cells, beat_cells = "", ""
             for step in range(left, right):
-                width = (step - left) * 3
+                column = (step - left) * 3
                 if step in names:
-                    chord_cells = chord_cells.ljust(width) + names[step]
+                    chord_cells = chord_cells.ljust(column) + names[step]
                 if step % STEPS_PER_BEAT == 0:
                     beat = step % song.steps_per_bar // STEPS_PER_BEAT + 1
-                    beat_cells = beat_cells.ljust(width) + str(beat)
-            chord_row += chord_cells.ljust((right - left) * 3 + 2)
-            beat_row += beat_cells.ljust((right - left) * 3 + 2)
-        rows = [chord_row.rstrip(), beat_row.rstrip()]
+                    beat_cells = beat_cells.ljust(column) + str(beat)
+            chords += chord_cells.ljust(width)
+            beats += beat_cells.ljust(width)
+        rows += [row.rstrip() for row in (numbers, chords, beats)]
+
         for string in reversed(range(STRING_COUNT)):
             cells = ""
             for left, right in line:

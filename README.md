@@ -28,7 +28,7 @@ uv run python -m fingerstyle_transcriber song.m4a output/song
 
 The first run downloads about 2.8 GB of model weights. The output folder receives the lead sheet as `lead_sheet.musicxml` and `lead_sheet.pdf`, with the MIDI, ABC and annotation files.
 
-To arrange a range of bars for one guitar as a tab in MusicXML, PDF, Guitar Pro, MIDI, text and MP3, run `uv run python -m fingerstyle_transcriber.arrange output/song output/song/tab --bars 1-8`.
+To arrange the song for one guitar as a tab in MusicXML, PDF, Guitar Pro, MIDI, text and MP3, run `uv run python -m fingerstyle_transcriber.arrange output/song output/song/tab`. Add `--bars 1-8` for a part of it, and `--tuning`, `--capo` and `--transpose` to choose them instead of comparing every option.
 
 ## License
 

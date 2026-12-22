@@ -1,17 +1,18 @@
 from dataclasses import replace
+from xml.etree import ElementTree
 
 import guitarpro
 import pytest
 
-from fingerstyle_transcriber.arrange import pickup_start
 from fingerstyle_transcriber.arrangement import ArrangerSettings, Chord, MelodyNote, Song, arrange
 from fingerstyle_transcriber.fretboard import DROP_D_TUNING, STANDARD_TUNING, Guitar
 from fingerstyle_transcriber.notation import (
+    Key,
     Sheet,
     ascii_tab,
     expected_notes,
-    key_fifths,
     split_length,
+    system_starts,
     voice_items,
 )
 from fingerstyle_transcriber.tab_export import read_gp5, read_musicxml, write_gp5, write_musicxml
@@ -58,13 +59,13 @@ def test_rests_are_split_at_every_beat():
     [(0, "major", 0), (9, "major", 3), (10, "major", -2), (9, "minor", 0), (4, "minor", 1)],
 )
 def test_key_signatures(root, mode, fifths):
-    assert key_fifths(root, mode) == fifths
+    assert Key(0, root, mode).fifths == fifths
 
 
 def test_chord_names_are_relative_to_the_capo():
-    sheet = Sheet("Example", Guitar(capo=2), 2, "major")
+    sheet = Sheet("Example", Guitar(capo=2), (Key(0, 2, "major"),))
 
-    assert sheet.shape_key_name == "C major"
+    assert sheet.shape_statement(0) == "C major shapes, sounds in D major"
     assert sheet.chord_name(replace(G_OVER_B, root=9, bass=1)) == "G/B"
     assert sheet.chord_name(replace(C_MAJOR, root=11, kind="min7", bass=11)) == "Am7"
 
@@ -83,7 +84,7 @@ def test_voices_fill_every_bar():
 def test_exports_read_back_unchanged(tmp_path, tuning, capo):
     guitar = Guitar(tuning, capo)
     arrangement = arrange(SONG.transposed(capo), guitar, ArrangerSettings())
-    sheet = Sheet("Example", guitar, capo, "major")
+    sheet = Sheet("Example", guitar, (Key(0, capo, "major"),))
     write_gp5(arrangement, sheet, tmp_path / "tab.gp5")
     write_musicxml(arrangement, sheet, tmp_path / "tab.musicxml")
     expected = expected_notes(arrangement)
@@ -96,24 +97,45 @@ def test_exports_read_back_unchanged(tmp_path, tuning, capo):
 
 def test_guitar_pro_names_every_chord(tmp_path):
     arrangement = arrange(SONG, Guitar(), ArrangerSettings())
-    write_gp5(arrangement, Sheet("Example", Guitar(), 0, "major"), tmp_path / "tab.gp5")
+    write_gp5(arrangement, Sheet("Example", Guitar(), (Key(0, 0, "major"),)), tmp_path / "tab.gp5")
     track = guitarpro.parse(str(tmp_path / "tab.gp5")).tracks[0]
     beats = [beat for bar in track.measures for voice in bar.voices for beat in voice.beats]
 
     assert [beat.text for beat in beats if beat.text] == ["C", "G/B"]
 
 
-def test_ascii_tab_states_capo_and_sounding_key():
+def test_key_changes_and_sections_reach_every_format(tmp_path):
+    song = replace(SONG, first_bar=7)
+    arrangement = arrange(song, Guitar(), ArrangerSettings())
+    keys = (Key(0, 0, "major"), Key(16, 7, "major"))
+    sheet = Sheet("Example", Guitar(), keys, ((0, "Verse"), (16, "Chorus")))
+    write_gp5(arrangement, sheet, tmp_path / "tab.gp5")
+    write_musicxml(arrangement, sheet, tmp_path / "tab.musicxml")
+    headers = guitarpro.parse(str(tmp_path / "tab.gp5")).measureHeaders
+    score = ElementTree.parse(tmp_path / "tab.musicxml")
+    tab = ascii_tab(arrangement, sheet)
+
+    assert [header.keySignature.value[0] for header in headers] == [0, 0, 1]
+    assert headers[2].marker.title == "Chorus: G major shapes, sounds in G major"
+    assert [node.text for node in score.iter("fifths")] == ["0", "1"]
+    assert [node.text for node in score.iter("rehearsal")] == ["Verse", "Chorus"]
+    assert [node.get("number") for node in score.iter("measure")] == ["6", "7", "8"]
+    assert "[Chorus] G major shapes, sounds in G major" in tab
+    assert "Bar 8" in tab
+
+
+def test_ascii_tab_states_the_capo_and_aligns_the_strings():
     guitar = Guitar(capo=2)
     arrangement = arrange(SONG.transposed(2), guitar, ArrangerSettings())
-    tab = ascii_tab(arrangement, Sheet("Example", guitar, 2, "major"))
+    tab = ascii_tab(arrangement, Sheet("Example", guitar, (Key(0, 2, "major"),)))
 
-    assert "Capo 2, standard tuning. C major shapes sound in D major." in tab
+    assert "Capo 2, standard tuning." in tab
     assert len({len(line) for line in tab.splitlines()[-6:]}) == 1
 
 
-def test_pickup_joins_the_first_bar():
-    detached = [MelodyNote(-4, -3, 60), MelodyNote(-2, -1, 60), MelodyNote(-1, 0, 62)]
+def test_systems_start_at_sections_and_have_similar_lengths():
+    bars = [(bar * 16, bar * 16 + 16) for bar in range(20)]
+    sections = {0: "Intro", 16: "Verse", 144: "Bridge", 208: "Outro"}
+    starts = system_starts(bars, sections)
 
-    assert pickup_start(detached) == -2
-    assert pickup_start([MelodyNote(0, 4, 60)]) == 0
+    assert sorted(start // 16 for start in starts) == [0, 3, 6, 9, 13, 16, 18]
