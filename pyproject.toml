@@ -10,6 +10,7 @@ dependencies = [
     "music21==9.1.0",
     "numpy==1.24.3",
     "pretty-midi==0.2.10",
+    "pyguitarpro==0.11",
     "safetensors==0.5.3",
     "scipy==1.13.1",
     "setuptools==78.1.1",
