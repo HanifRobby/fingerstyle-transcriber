@@ -5,7 +5,7 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
 from functools import partial
-from itertools import product
+from itertools import chain, product
 from pathlib import Path
 
 import numpy as np
@@ -44,6 +44,7 @@ TRANSPOSITIONS = range(-7, 13)
 SLOW_SPEED = 0.6
 WORKERS = 6
 WRITTEN_OPTIONS = 5
+COMPARED_SHAPES = 3
 HIGH_FRET = 10
 LOWEST_OCTAVES = -2
 
@@ -175,11 +176,30 @@ def explain_failure(song, options):
     )
 
 
+def shape(option):
+    tuning, capo, transpose = option
+    return tuning, transpose - capo
+
+
 def rank_options(song, options):
+    shapes = {}
+    for option in sorted(options, key=lambda option: option[1]):
+        shapes.setdefault(shape(option), []).append(option)
+
     with worker_pool() as pool:
-        arrangements = pool.map(partial(arrange_option, song), options)
-        playable = [(a, o) for a, o in zip(arrangements, options, strict=True) if a]
-    return sorted(playable, key=lambda pair: pair[0].cost)
+
+        def find_playable(tried):
+            arrangements = pool.map(partial(arrange_option, song), tried)
+            return [(a, o) for a, o in zip(arrangements, tried, strict=True) if a]
+
+        ranking = by_cost(find_playable([capos[0] for capos in shapes.values()]))
+        settled = {shape(option) for _, option in ranking[COMPARED_SHAPES:]}
+        others = [capos[1:] for key, capos in shapes.items() if key not in settled]
+        return by_cost(ranking + find_playable(list(chain.from_iterable(others))))
+
+
+def by_cost(ranking):
+    return sorted(ranking, key=lambda pair: pair[0].cost)
 
 
 def export(arrangement, sheet, folder):
@@ -314,17 +334,18 @@ def run(args):
     transpositions = TRANSPOSITIONS if args.transpose is None else [args.transpose]
     options = list(product(tunings, capos, transpositions))
     if len(options) > 1:
-        print(f"comparing {len(options)} options, this can take several minutes", flush=True)
+        print(f"comparing {len(set(map(shape, options)))} hand shapes, please wait", flush=True)
     ranking = rank_options(song, options)
     if not ranking:
         raise ValueError(explain_failure(song, options))
+
+    print(f"{len({shape(option) for _, option in ranking})} hand shapes can be played")
 
     best = ranking[:WRITTEN_OPTIONS]
     sheets = [
         Sheet(args.title, a.guitar, tuple(key.transposed(option[2]) for key in keys), sections)
         for a, option in best
     ]
-    print(f"{len(ranking)} of {len(options)} options can be played")
     export(ranking[0][0], sheets[0], args.output)
     write_recording(ranking[0], args.transcription, args.output)
     summaries = [describe(*pair, sheet) for pair, sheet in zip(best, sheets, strict=True)]

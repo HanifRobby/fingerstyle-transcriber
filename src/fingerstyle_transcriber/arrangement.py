@@ -466,19 +466,32 @@ def melody_is_lowest_bass(event, guitar):
     return event.melody_pitch == lowest + (event.chord.bass - lowest) % 12
 
 
-def list_candidates(song, guitar, settings):
-    grips_cache = {}
-    events = [
+def guitar_events(song, guitar, settings):
+    return [
         replace(event, bass_onset=False, inner_notes=0)
         if event.bass_onset and melody_is_lowest_bass(event, guitar)
         else event
         for event in plan_events(song, settings)
     ]
-    return events, [Candidates(event, guitar, settings, grips_cache) for event in events]
+
+
+def list_candidates(events, guitar, settings):
+    pitches = [event.melody_pitch for event in events if event.melody]
+    middle = (min(pitches) + max(pitches)) / 2
+    extremes_first = sorted(
+        range(len(events)), key=lambda i: -abs((events[i].melody_pitch or middle) - middle)
+    )
+    grips_cache, columns = {}, [None] * len(events)
+    for index in extremes_first:
+        columns[index] = Candidates(events[index], guitar, settings, grips_cache)
+        if not columns[index].grips:
+            return None
+    return columns
 
 
 def blocked_events(song, guitar, settings):
-    events, columns = list_candidates(song, guitar, settings)
+    events, grips_cache = guitar_events(song, guitar, settings), {}
+    columns = [Candidates(event, guitar, settings, grips_cache) for event in events]
     blocked = [event for event, column in zip(events, columns, strict=True) if not column.grips]
     if blocked:
         return NO_FINGERING, blocked
@@ -496,8 +509,9 @@ def blocked_events(song, guitar, settings):
 
 
 def find_grips(song, guitar, settings):
-    events, columns = list_candidates(song, guitar, settings)
-    if not all(column.grips for column in columns):
+    events = guitar_events(song, guitar, settings)
+    columns = list_candidates(events, guitar, settings)
+    if columns is None:
         return None
 
     chosen, cost = cheapest_path(columns, song, settings)

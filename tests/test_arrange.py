@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from xml.etree import ElementTree
 
 import guitarpro
@@ -10,6 +11,7 @@ from fingerstyle_transcriber.arrange import (
     explain_failure,
     octave_hint,
     pickup_start,
+    rank_options,
     read_song,
 )
 from fingerstyle_transcriber.arrangement import (
@@ -31,6 +33,13 @@ from fingerstyle_transcriber.tab_export import (
     write_midi,
     write_musicxml,
 )
+
+
+@pytest.fixture
+def one_thread(monkeypatch):
+    monkeypatch.setattr(
+        "fingerstyle_transcriber.arrange.worker_pool", lambda: ThreadPoolExecutor(1)
+    )
 
 
 @pytest.fixture
@@ -167,14 +176,26 @@ def test_a_line_that_alone_goes_high_is_named(vocal, instrumental, line):
         ),
     ],
 )
-def test_a_failed_search_names_the_moment_and_the_cause(monkeypatch, notes, failure):
-    monkeypatch.setattr(
-        "fingerstyle_transcriber.arrange.worker_pool", lambda: ThreadPoolExecutor(1)
-    )
+def test_a_failed_search_names_the_moment_and_the_cause(one_thread, notes, failure):
     chord = Chord(0, 16, 0, NO_CHORD, frozenset(), 0)
     song = Song(tuple(MelodyNote(*note) for note in notes), (chord,), 16, 90)
 
     assert failure in explain_failure(song, [(STANDARD_TUNING, 0, 0)])
+
+
+def test_a_shape_that_fails_at_its_lowest_capo_is_tried_higher(monkeypatch, one_thread):
+    def fake_arrange(song, option):
+        _, capo, transpose = option
+        works = transpose == capo or option == (STANDARD_TUNING, 5, 3)
+        return SimpleNamespace(cost=10 + capo) if works else None
+
+    monkeypatch.setattr("fingerstyle_transcriber.arrange.arrange_option", fake_arrange)
+    options = [(STANDARD_TUNING, capo, capo + offset) for capo in range(8) for offset in (0, -2)]
+
+    ranking = [option for _, option in rank_options(None, options)]
+
+    assert ranking[0] == (STANDARD_TUNING, 0, 0)
+    assert (STANDARD_TUNING, 5, 3) in ranking
 
 
 def test_the_last_chord_lasts_until_the_end_of_the_last_bar(transcription):
