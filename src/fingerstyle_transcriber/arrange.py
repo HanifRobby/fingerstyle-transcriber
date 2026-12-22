@@ -1,8 +1,9 @@
 import argparse
 import json
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
-from itertools import product
+from itertools import pairwise, product
 from pathlib import Path
 
 import numpy as np
@@ -17,12 +18,14 @@ from fingerstyle_transcriber.arrangement import (
     MelodyNote,
     Song,
     arrange,
+    blocked_events,
 )
 from fingerstyle_transcriber.fretboard import DROP_D_TUNING, STANDARD_TUNING, Guitar
 from fingerstyle_transcriber.lead_sheet import BeatGrid, merge_melodies, read_rows, render_pdf
 from fingerstyle_transcriber.notation import TUNING_NAMES, Key, Sheet, ascii_tab, expected_notes
-from fingerstyle_transcriber.playability import find_violations, measure
+from fingerstyle_transcriber.playability import bar_and_beat, find_violations, measure
 from fingerstyle_transcriber.tab_export import (
+    VELOCITIES,
     read_gp5,
     read_musicxml,
     render_audio,
@@ -30,10 +33,11 @@ from fingerstyle_transcriber.tab_export import (
     write_midi,
     write_musicxml,
 )
+from fingerstyle_transcriber.tools import SetupError, require_ffmpeg, require_musescore
 
 TUNINGS = {"standard": STANDARD_TUNING, "drop-d": DROP_D_TUNING}
 CAPOS = range(8)
-TRANSPOSITIONS = range(-7, 3)
+TRANSPOSITIONS = range(-7, 13)
 SLOW_SPEED = 0.6
 WORKERS = 6
 
@@ -44,9 +48,7 @@ def read_song(folder, first_bar=1, last_bar=None):
     last_bar = last_bar or len(grid.bar_starts)
     if last_bar > len(grid.bar_starts):
         raise ValueError(f"the song has {len(grid.bar_starts)} bars")
-    meters = set(grid.meters[first_bar - 1 : last_bar])
-    if len(meters) > 1 or not grid.meters[first_bar - 1].endswith("/4"):
-        raise ValueError(f"one meter in quarter notes is needed, found {sorted(meters)}")
+    check_meter(grid.meters[first_bar - 1 : last_bar], first_bar)
 
     beats_per_bar = grid.bar_counts[first_bar - 1]
     bar_steps = beats_per_bar * STEPS_PER_BEAT
@@ -111,8 +113,26 @@ def read_song(folder, first_bar=1, last_bar=None):
         60 / float(np.median(np.diff(beats))),
         beats_per_bar,
         first_bar,
+        origin,
     )
     return song, tuple(keys), tuple(sections)
+
+
+def check_meter(meters, first_bar):
+    usual = Counter(meters).most_common(1)[0][0]
+    if not usual.endswith("/4"):
+        raise ValueError(f"the song is in {usual}; only meters in quarter notes are supported")
+
+    odd = [(bar, meter) for bar, meter in enumerate(meters, first_bar) if meter != usual]
+    if odd:
+        listed = ", ".join(f"bar {bar} in {meter}" for bar, meter in odd[:5])
+        listed += f" and {len(odd) - 5} more" if len(odd) > 5 else ""
+        edges = [first_bar - 1, *(bar for bar, _ in odd), first_bar + len(meters)]
+        first, last = max(pairwise(edges), key=lambda edge: edge[1] - edge[0])
+        raise ValueError(
+            f"the song is in {usual} except {listed}; arrange a part in one meter, "
+            f"for example --bars {first + 1}-{last - 1}"
+        )
 
 
 def pickup_start(melody):
@@ -126,6 +146,33 @@ def pickup_start(melody):
 def arrange_option(song, option):
     tuning, capo, transpose = option
     return arrange(song.transposed(transpose), Guitar(tuning, capo), ArrangerSettings())
+
+
+def blocked_option(song, option):
+    tuning, capo, transpose = option
+    return blocked_events(song.transposed(transpose), Guitar(tuning, capo), ArrangerSettings())
+
+
+def explain_failure(song, options):
+    with ProcessPoolExecutor(WORKERS) as pool:
+        blocked = list(pool.map(partial(blocked_option, song), options, chunksize=4))
+    events, (tuning, capo, transpose) = min(
+        zip(blocked, options, strict=True), key=lambda pair: len(pair[0])
+    )
+    pitches = [note.pitch for note in song.melody]
+    bar, beat = bar_and_beat(song, events[0].step)
+    lowest, highest = (pitch.Pitch(p).nameWithOctave for p in (min(pitches), max(pitches)))
+    top = pitch.Pitch(STANDARD_TUNING[-1] + ArrangerSettings().limits.last_fret)
+
+    return (
+        "no playable arrangement was found.\n"
+        f"The melody goes from {lowest} to {highest}, {max(pitches) - min(pitches)} semitones; "
+        f"the highest note of the guitar is {top.nameWithOctave}.\n"
+        f"The closest option is {TUNING_NAMES[tuning]}, capo {capo}, transpose {transpose:+d}: "
+        f"no fingering for {len(events)} moment(s), the first at bar {bar} beat {beat:g}.\n"
+        "Check the octave of the melody with fingerstyle_transcriber.compare and correct it with "
+        "--vocal-octaves or --instrumental-octaves, or arrange a part with --bars."
+    )
 
 
 def rank_options(song, options):
@@ -154,6 +201,26 @@ def export(arrangement, sheet, folder):
         midi = folder / f"{name}.mid"
         write_midi(arrangement, midi, speed)
         render_audio(midi, midi.with_suffix(".mp3"))
+
+
+def recorded_notes(arrangement, grid):
+    first = arrangement.song.recording_step
+    return [
+        (
+            grid.seconds(note.start + first),
+            grid.seconds(note.end + first),
+            note.pitch,
+            VELOCITIES[note.role],
+        )
+        for note in arrangement.notes
+    ]
+
+
+def write_recording(choice, transcription, folder):
+    arrangement, (_, _, transpose) = choice
+    grid = BeatGrid(read_rows(transcription / "notation/song_beats.txt"))
+    content = {"transpose": transpose, "notes": recorded_notes(arrangement, grid)}
+    (folder / "recording.json").write_text(json.dumps(content), encoding="utf-8")
 
 
 def bar_range(text):
@@ -197,21 +264,36 @@ def main():
     args = parser.parse_args()
 
     try:
-        song, keys, sections = read_song(args.transcription, *args.bars)
-    except ValueError as error:
-        parser.error(str(error))
+        run(args)
+    except (SetupError, ValueError) as error:
+        parser.exit(1, f"error: {error}\n")
+
+
+def run(args):
+    if not (args.transcription / "notation/song_beats.txt").is_file():
+        raise SetupError(f"no transcription in {args.transcription}; transcribe the song first")
+    song, keys, sections = read_song(args.transcription, *args.bars)
+    if not song.melody:
+        raise ValueError("these bars have no melody")
+    require_musescore()
+    require_ffmpeg()
+
     tunings = TUNINGS.values() if args.tuning is None else [TUNINGS[args.tuning]]
     capos = CAPOS if args.capo is None else [args.capo]
     transpositions = TRANSPOSITIONS if args.transpose is None else [args.transpose]
-    ranking = rank_options(song, list(product(tunings, capos, transpositions)))
+    options = list(product(tunings, capos, transpositions))
+    if len(options) > 1:
+        print(f"comparing {len(options)} options, this can take several minutes", flush=True)
+    ranking = rank_options(song, options)
     if not ranking:
-        parser.error("no playable arrangement was found")
+        raise ValueError(explain_failure(song, options))
 
     sheets = [
         Sheet(args.title, a.guitar, tuple(key.transposed(option[2]) for key in keys), sections)
         for a, option in ranking
     ]
     export(ranking[0][0], sheets[0], args.output)
+    write_recording(ranking[0], args.transcription, args.output)
     summaries = [describe(*pair, sheet) for pair, sheet in zip(ranking, sheets, strict=True)]
     numbers = args.output / "numbers.json"
     numbers.write_text(json.dumps(summaries, indent=2), encoding="utf-8")

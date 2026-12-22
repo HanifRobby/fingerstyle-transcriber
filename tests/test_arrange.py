@@ -1,7 +1,15 @@
 import pytest
 
-from fingerstyle_transcriber.arrange import pickup_start, read_song
-from fingerstyle_transcriber.arrangement import NO_CHORD, MelodyNote
+from fingerstyle_transcriber.arrange import check_meter, pickup_start, read_song
+from fingerstyle_transcriber.arrangement import (
+    NO_CHORD,
+    ArrangerSettings,
+    Chord,
+    MelodyNote,
+    Song,
+    blocked_events,
+)
+from fingerstyle_transcriber.fretboard import Guitar
 from fingerstyle_transcriber.notation import Key
 
 
@@ -60,3 +68,19 @@ def test_pickup_joins_the_first_bar():
 
     assert pickup_start(detached) == -2
     assert pickup_start([MelodyNote(0, 4, 60)]) == 0
+
+
+def test_unsupported_meters_name_the_bars_and_a_way_out():
+    with pytest.raises(ValueError, match="bar 81 in 3/8.*--bars 1-80"):
+        check_meter(["4/4"] * 80 + ["3/8"] + ["4/4"] * 39, 1)
+    with pytest.raises(ValueError, match="6/8"):
+        check_meter(["6/8"] * 4, 1)
+    check_meter(["3/4"] * 4, 1)
+
+
+def test_the_moment_without_a_fingering_is_found():
+    melody = (MelodyNote(0, 4, 64), MelodyNote(4, 8, 90))
+    chord = Chord(0, 16, 0, "maj", frozenset((0, 4, 7)), 0)
+    song = Song(melody, (chord,), 16, 90)
+
+    assert [event.step for event in blocked_events(song, Guitar(), ArrangerSettings())] == [4, 6]

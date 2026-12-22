@@ -97,6 +97,7 @@ class Song:
     bpm: float
     beats_per_bar: int = 4
     first_bar: int = 1
+    recording_step: int = 0
 
     @property
     def steps_per_bar(self):
@@ -432,10 +433,30 @@ def repeated_events(events, steps_per_bar):
     return [(first, later) for first, later in repeats if first != later]
 
 
-def find_grips(song, guitar, settings):
+def list_candidates(song, guitar, settings):
     grips_cache = {}
     events = plan_events(song, settings)
-    columns = [Candidates(event, guitar, settings, grips_cache) for event in events]
+    return events, [Candidates(event, guitar, settings, grips_cache) for event in events]
+
+
+def blocked_events(song, guitar, settings):
+    events, columns = list_candidates(song, guitar, settings)
+    blocked = [event for event, column in zip(events, columns, strict=True) if not column.grips]
+    if blocked:
+        return blocked
+
+    totals = columns[0].costs
+    for before, after in pairwise(columns):
+        seconds = song.seconds(after.event.step - before.event.step)
+        paths = totals[:, None] + transition_costs(before, after, seconds, settings)
+        totals = paths.min(axis=0) + after.costs
+        if not np.isfinite(totals).any():
+            return [after.event]
+    return []
+
+
+def find_grips(song, guitar, settings):
+    events, columns = list_candidates(song, guitar, settings)
     if not all(column.grips for column in columns):
         return None
 
