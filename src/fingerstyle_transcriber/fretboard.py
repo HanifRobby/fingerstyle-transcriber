@@ -50,7 +50,7 @@ class PlayabilityLimits:
         return highest <= self.last_fret and highest - lowest <= span
 
     def largest_shift(self, seconds):
-        return int(max(0, seconds - self.shift_settle_seconds) * self.shift_frets_per_second)
+        return round(max(0, seconds - self.shift_settle_seconds) * self.shift_frets_per_second)
 
 
 @dataclass(frozen=True)
