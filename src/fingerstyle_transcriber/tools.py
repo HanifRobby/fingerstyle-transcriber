@@ -12,6 +12,10 @@ class SetupError(Exception):
     pass
 
 
+def clock(seconds):
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+
+
 def require_musescore():
     if not MUSESCORE.is_file():
         raise SetupError(f"MuseScore 4 was not found at {MUSESCORE}; install it from musescore.org")
