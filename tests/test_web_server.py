@@ -57,6 +57,20 @@ def test_a_refused_upload_still_gets_its_answer(web):
         assert b"403" in client.recv(1000)
 
 
+def test_a_browser_that_hangs_up_during_a_refusal_is_no_error(monkeypatch, web):
+    def hang_up(*_):
+        raise ConnectionResetError
+
+    errors = []
+    monkeypatch.setattr(web, "handle_error", lambda *error: errors.append(error))
+    monkeypatch.setattr(server.Handler, "send_content", hang_up)
+
+    with pytest.raises(ConnectionError):
+        ask(web, "GET", "/songs", Host="evil.example")
+
+    assert errors == []
+
+
 def test_localhost_is_this_server_too(web):
     here = f"localhost:{web.server_port}"
 

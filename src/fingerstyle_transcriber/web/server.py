@@ -71,6 +71,12 @@ class WebServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def handle_one_request(self):
+        try:
+            super().handle_one_request()
+        except ConnectionError:
+            self.close_connection = True
+
     def do_GET(self):
         self.answer(self.read_page, changes_state=False)
 
@@ -99,8 +105,6 @@ class Handler(BaseHTTPRequestHandler):
             action(address.path, parse_qs(address.query))
         except (UploadError, QueueError, ChoiceError, ChordNameError) as error:
             self.send_json({"error": str(error)}, HTTPStatus.CONFLICT)
-        except ConnectionError:
-            self.close_connection = True
 
     def read_page(self, path, _):
         if path == "/":
