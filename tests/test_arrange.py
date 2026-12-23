@@ -1,5 +1,4 @@
 import json
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from types import SimpleNamespace
 from xml.etree import ElementTree
@@ -7,6 +6,7 @@ from xml.etree import ElementTree
 import guitarpro
 import pretty_midi
 import pytest
+from arrange_help import write_irregular_song
 
 from fingerstyle_transcriber.arrange import (
     automatic_lines,
@@ -46,30 +46,6 @@ from fingerstyle_transcriber.tab_export import (
     write_midi,
     write_musicxml,
 )
-
-
-@pytest.fixture
-def one_thread(monkeypatch):
-    monkeypatch.setattr(
-        "fingerstyle_transcriber.arrange.worker_pool", lambda: ThreadPoolExecutor(1)
-    )
-
-
-@pytest.fixture
-def transcription(tmp_path):
-    def write(name, rows):
-        path = tmp_path / name
-        path.parent.mkdir(exist_ok=True)
-        path.write_text("\n".join("\t".join(map(str, row)) for row in rows), encoding="utf-8")
-
-    beats = [1, 2, *[1, 2, 3, 4] * 2, 1]
-    write("notation/song_beats.txt", [(i / 2, beat, 4, 4) for i, beat in enumerate(beats)])
-    write("notation/song_keys.txt", [(0, 3, "D:major"), (3, 5, "Bb:major")])
-    write("notation/song_structures.txt", [(0, 3, "intro"), (3, 5, "verse")])
-    write("notation/song_chords.txt", [(0, 1, "N"), (1, 3, "D:maj/3"), (3, 5, "Bb:maj")])
-    write("melody_vocal.lab", [(0.5, 1, 62), (2.75, 3, 65)])
-    write("melody_instrumental.lab", [(1, 1.5, 74), (2.5, 3, 77), (3, 4, 70)])
-    return tmp_path
 
 
 def test_whole_song_starts_with_a_full_first_bar(transcription):
@@ -510,25 +486,3 @@ def test_the_last_chord_lasts_until_the_end_of_the_last_bar(transcription):
 
     assert song.chords[-1].end == song.end
     assert arrange(song, Guitar(), ArrangerSettings()) is not None
-
-
-def write_irregular_song(folder):
-    bars = [(4, 4), (3, 4), (7, 8), (4, 4)]
-    beats, time = [], 0.0
-    for count, unit in bars:
-        for position in range(1, count + 1):
-            beats.append((time, position, count, unit))
-            time += 2 / unit
-    beats.append((time, 1, 4, 4))
-    files = {
-        "notation/song_beats.txt": beats,
-        "notation/song_keys.txt": [(0, 5.25, "C:major"), (5.25, 7.25, "G:major")],
-        "notation/song_structures.txt": [(0, 5.25, "verse"), (5.25, 7.25, "chorus")],
-        "notation/song_chords.txt": [(0, 5.25, "C:maj"), (5.25, 7.25, "G:maj")],
-        "melody_vocal.lab": [(0, 1, 64), (2, 3, 67), (3.5, 4.5, 72), (5.25, 6, 71)],
-        "melody_instrumental.lab": [],
-    }
-    (folder / "notation").mkdir()
-    for name, rows in files.items():
-        text = "\n".join("\t".join(map(str, row)) for row in rows)
-        (folder / name).write_text(text, encoding="utf-8")

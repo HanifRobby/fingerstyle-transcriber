@@ -29,12 +29,12 @@ from fingerstyle_transcriber.arrangement import (
     with_hits,
     without_empty_end,
 )
-from fingerstyle_transcriber.corrections import clock
 from fingerstyle_transcriber.fretboard import DROP_D_TUNING, STANDARD_TUNING, Guitar
 from fingerstyle_transcriber.lead_sheet import read_grid, read_melody, read_rows
 from fingerstyle_transcriber.notation import TUNING_NAMES, Key, Sheet, ascii_tab, expected_notes
 from fingerstyle_transcriber.octaves import LINES, VOCAL, lowerings, moved_phrases, until_narrowest
 from fingerstyle_transcriber.playability import bar_and_beat, find_violations, measure
+from fingerstyle_transcriber.tab_data import write_tab_data
 from fingerstyle_transcriber.tab_export import (
     VELOCITIES,
     read_gp5,
@@ -45,7 +45,7 @@ from fingerstyle_transcriber.tab_export import (
     write_midi,
     write_musicxml,
 )
-from fingerstyle_transcriber.tools import SetupError, require_ffmpeg, require_musescore
+from fingerstyle_transcriber.tools import SetupError, clock, require_ffmpeg, require_musescore
 
 TUNINGS = {"standard": STANDARD_TUNING, "drop-d": DROP_D_TUNING}
 CAPOS = range(8)
@@ -57,6 +57,10 @@ COMPARED_SHAPES = 3
 REASONABLE_EXTRA_COST = 0.25
 NEARLY_SAME_COST = 0.06
 HIGH_FRET = 10
+
+
+class NoArrangementError(ValueError):
+    pass
 
 
 def read_song(folder, first_bar=1, last_bar=None):
@@ -495,7 +499,7 @@ def describe_tab(name, summary):
     )
 
 
-def main():
+def make_parser():
     parser = argparse.ArgumentParser(prog="fingerstyle_transcriber.arrange")
     parser.add_argument("transcription", type=Path)
     parser.add_argument("output", type=Path)
@@ -506,6 +510,11 @@ def main():
     parser.add_argument("--capo", type=int, choices=CAPOS)
     parser.add_argument("--no-hits", action="store_true", help="leave out the percussive hits")
     parser.add_argument("--transpose", type=int, choices=TRANSPOSITIONS)
+    return parser
+
+
+def main():
+    parser = make_parser()
     args = parser.parse_args()
 
     try:
@@ -514,7 +523,7 @@ def main():
         parser.exit(1, f"error: {error}\n")
 
 
-def run(args):
+def run(args, before_writing=lambda: None):
     if not (args.transcription / "notation/song_beats.txt").is_file():
         raise SetupError(f"no transcription in {args.transcription}; transcribe the song first")
     song, keys, sections = read_song(args.transcription, *args.bars)
@@ -541,8 +550,9 @@ def run(args):
         reason = explain_failure(lowest, options)
         if lowest is not song:
             reason += "\nThis is the closest attempt, with the high phrases already moved down."
-        raise ValueError(reason)
+        raise NoArrangementError(reason)
 
+    before_writing()
     grid = read_grid(args.transcription)
 
     def write_tab(choices, folder):
@@ -565,6 +575,7 @@ def run(args):
         ]
         numbers = folder / "numbers.json"
         numbers.write_text(json.dumps(summaries, indent=2), encoding="utf-8")
+        write_tab_data(arrangements[0][0], sheets[0], summaries[0], grid, folder)
         return summaries[0]
 
     ranking, closest = choose_versions(recorded, ranking)

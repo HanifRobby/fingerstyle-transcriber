@@ -1,14 +1,27 @@
+import json
+
 import numpy as np
 import pytest
+from web_help import write_wave
 
+from fingerstyle_transcriber import compare
 from fingerstyle_transcriber.arrange import read_song, recorded_notes
 from fingerstyle_transcriber.arrangement import (
     ArrangerSettings,
     arrange,
 )
-from fingerstyle_transcriber.compare import RATE, busiest_window, join_excerpts, place_notes
+from fingerstyle_transcriber.compare import (
+    RATE,
+    busiest_window,
+    join_excerpts,
+    place_notes,
+    write_sounds,
+)
 from fingerstyle_transcriber.fretboard import Guitar
 from fingerstyle_transcriber.lead_sheet import BeatGrid
+from fingerstyle_transcriber.tools import load_audio
+
+MP3_START_DELAY = 1105
 
 
 def test_guitar_notes_start_at_the_recorded_times():
@@ -59,3 +72,25 @@ def test_excerpts_are_joined_with_a_pause():
 
     assert len(join_excerpts(track, [(0, 2), (5, 6)])) == 4 * RATE
     assert busiest_window([1, 10, 10.5, 11, 30], 5) == (9.5, 14.5)
+
+
+def test_the_three_sound_files_have_one_length_and_one_timing(monkeypatch, tmp_path):
+    def plucks(pitches, _):
+        fade = np.exp(-np.arange(RATE) / 4000, dtype=np.float32)
+        tone = np.sin(np.arange(RATE, dtype=np.float32) * 0.06) * fade
+        return dict.fromkeys(pitches, tone)
+
+    monkeypatch.setattr(compare, "render_pitches", plucks)
+    recording = {"transpose": 3, "notes": [(1.5, 2, 60, 100)], "hits": []}
+    (tmp_path / "recording.json").write_text(json.dumps(recording), encoding="utf-8")
+
+    write_sounds(write_wave(tmp_path / "song.wav", seconds=4), tmp_path)
+
+    names = ("recording.mp3", "guitar.mp3", "both.mp3")
+    sounds = {name: load_audio(tmp_path / name, RATE) for name in names}
+    assert {len(sound) for sound in sounds.values()} == {len(sounds["both.mp3"])}
+    assert len(sounds["both.mp3"]) == pytest.approx(4 * RATE, abs=0.05 * RATE)
+    assert not any(b"Info" in (tmp_path / name).read_bytes()[:2000] for name in names)
+    guitar = np.abs(sounds["guitar.mp3"])
+    onset = np.argmax(guitar > guitar.max() / 4) - MP3_START_DELAY
+    assert onset == pytest.approx(1.5 * RATE, abs=0.02 * RATE)

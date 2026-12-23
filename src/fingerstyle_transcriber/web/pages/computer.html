@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>This computer - Fingerstyle Transcriber</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/style.css">
+    <script src="/page.js"></script>
+    <script src="/computer.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="side"><strong>Fingerstyle Transcriber</strong></div>
+      <nav aria-label="Main">
+        <a href="/songs">Songs</a>
+        <a href="/computer" aria-current="page">This computer</a>
+      </nav>
+      <div class="side end">
+        <button type="button" class="button round" id="theme">
+          <svg class="moon" aria-hidden="true" width="17" height="17" viewBox="0 0 18 18"><path d="M15 11.2A6.6 6.6 0 0 1 6.8 3a6.6 6.6 0 1 0 8.2 8.2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path></svg>
+          <svg class="sun" aria-hidden="true" width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="9" r="3.2"></circle><path d="M9 1.5v1.2M9 15.3v1.2M1.5 9h1.2M15.3 9h1.2M3.7 3.7l.8.8M13.5 13.5l.8.8M3.7 14.3l.8-.8M13.5 4.5l.8-.8"></path></svg>
+        </button>
+      </div>
+    </header>
+    <main class="narrow">
+      <p class="alert" id="lost" role="alert" hidden></p>
+      <div class="inset">
+        <h1 id="heading" tabindex="-1">Looking at this computer</h1>
+        <p class="soft">You do this once. Your songs are read on this computer and never uploaded.</p>
+      </div>
+      <p class="hidden-text" id="news" role="status"></p>
+      <ul class="sheet" id="parts"></ul>
+      <div class="inset next">
+        <a class="button primary" href="/songs">Add songs</a>
+        <span class="note" id="hint"></span>
+      </div>
+    </main>
+    <template id="ready-part">
+      <li class="part ready">
+        <div><h2></h2><span class="note"></span></div>
+        <strong class="state">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5l4 4L16 5.5"></path></svg>
+          Ready
+        </strong>
+      </li>
+    </template>
+    <template id="missing-part">
+      <li class="part">
+        <div class="title"><h2></h2><strong class="state"></strong></div>
+        <span class="note"></span>
+        <div class="controls"><code></code><button type="button" class="button copy">Copy</button><button type="button" class="button look">Look again</button></div>
+      </li>
+    </template>
+    <template id="download-part">
+      <li class="part">
+        <div class="title"><h2></h2><span class="state"><span><strong class="got"></strong> of <span class="total"></span> GB</span></span></div>
+        <div class="bar" role="progressbar" aria-label="Model download" aria-valuemin="0" aria-valuemax="100"><div></div></div>
+        <div class="controls"><span class="note"></span><button type="button" class="button switch"></button></div>
+        <strong class="problem" role="alert" hidden></strong>
+      </li>
+    </template>
+  </body>
+</html>

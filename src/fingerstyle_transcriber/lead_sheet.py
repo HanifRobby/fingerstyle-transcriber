@@ -26,7 +26,19 @@ CHORD_KINDS = {
     "maj6": "major-sixth",
     "min6": "minor-sixth",
 }
-BASS_INTERVALS = {"2": "M2", "b3": "m3", "3": "M3", "5": "P5", "b7": "m7", "7": "M7"}
+BASS_INTERVALS = {
+    "b2": "m2",
+    "2": "M2",
+    "b3": "m3",
+    "3": "M3",
+    "4": "P4",
+    "b5": "d5",
+    "5": "P5",
+    "b6": "m6",
+    "6": "M6",
+    "b7": "m7",
+    "7": "M7",
+}
 
 
 def read_rows(path):
@@ -82,7 +94,7 @@ class BeatGrid:
         first, last = self.beat_offsets[0], self.beat_offsets[-1]
         beyond = min(0, quarter - first) + max(0, quarter - last)
         inside = float(np.interp(quarter, self.beat_offsets, self.times))
-        return inside + beyond * self.quarter_seconds()
+        return inside + beyond * self.quarter_seconds() if beyond else inside
 
     def quarter_seconds(self, first=0, last=None):
         times, offsets = self.times[first:last], self.beat_offsets[first:last]

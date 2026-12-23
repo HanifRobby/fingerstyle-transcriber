@@ -7,12 +7,12 @@ import numpy as np
 import pretty_midi
 
 from fingerstyle_transcriber.arrangement import MELODY
-from fingerstyle_transcriber.corrections import clock
 from fingerstyle_transcriber.lead_sheet import read_grid, read_melody
 from fingerstyle_transcriber.percussion import add_hits
 from fingerstyle_transcriber.tab_export import STEEL_GUITAR, VELOCITIES
 from fingerstyle_transcriber.tools import (
     SetupError,
+    clock,
     load_audio,
     require_ffmpeg,
     run_ffmpeg,
@@ -64,13 +64,25 @@ def place_notes(notes, samples, seconds):
     return track
 
 
-def write_mix(audio, notes, transpose, target, excerpts=None, hits=()):
+def write_mix(audio, notes, transpose, target, excerpts=None, hits=(), parts=()):
     filters = ["loudnorm", "amix", "alimiter"] + ["rubberband"] * (transpose != 0)
     require_ffmpeg(*filters)
     shift = f"rubberband=pitch={2 ** (transpose / 12)}," if transpose else ""
     song_filter = f"[0]{shift}loudnorm=I=-20:TP=-3,aresample={RATE}[song]"
     guitar_filter = f"[1]loudnorm=I=-19:TP=-3,aresample={RATE}[guitar]"
-    mix = "[song][guitar]amix=2:normalize=0:duration=first,alimiter=limit=0.9:level=0"
+    mix = "amix=2:normalize=0:duration=first,alimiter=limit=0.9:level=0"
+    encoding = ["-ac", 1, "-b:a", "192k"]
+    if parts:
+        graph = (
+            f"{song_filter};{guitar_filter};[song]asplit[a][song];[guitar]asplit[b][guitar];"
+            f"[a][b]{mix}[mix]"
+        )
+        encoding += ["-write_xing", 0]
+        labels = {"[mix]": target, "[song]": parts[0], "[guitar]": parts[1]}
+        outputs = [x for label, path in labels.items() for x in ("-map", label, *encoding, path)]
+    else:
+        graph = f"{song_filter};{guitar_filter};[song][guitar]{mix}"
+        outputs = [*encoding, target]
 
     with tempfile.TemporaryDirectory() as name:
         folder = Path(name)
@@ -87,8 +99,7 @@ def write_mix(audio, notes, transpose, target, excerpts=None, hits=()):
         inputs = []
         for file_name in ("song", "guitar"):
             inputs += ["-f", "f32le", "-ar", RATE, "-ac", 1, "-i", folder / file_name]
-        graph = f"{song_filter};{guitar_filter};{mix}"
-        run_ffmpeg(*inputs, "-filter_complex", graph, "-ac", 1, "-b:a", "192k", target)
+        run_ffmpeg(*inputs, "-filter_complex", graph, *outputs)
 
 
 def join_excerpts(track, excerpts):
@@ -137,11 +148,27 @@ def compare_melody(audio, transcription):
     return target
 
 
-def compare_tab(audio, tab):
+def read_recording(tab):
     source = tab / "recording.json"
     if not source.is_file():
         raise SetupError(f"no arrangement in {tab}; run fingerstyle_transcriber.arrange first")
-    recording = json.loads(source.read_text(encoding="utf-8"))
+    return json.loads(source.read_text(encoding="utf-8"))
+
+
+def write_sounds(audio, tab):
+    recording = read_recording(tab)
+    write_mix(
+        audio,
+        recording["notes"],
+        recording["transpose"],
+        tab / "both.mp3",
+        hits=recording["hits"],
+        parts=(tab / "recording.mp3", tab / "guitar.mp3"),
+    )
+
+
+def compare_tab(audio, tab):
+    recording = read_recording(tab)
     target = tab / "compare.mp3"
     write_mix(
         audio, recording["notes"], recording["transpose"], target, hits=recording.get("hits", ())

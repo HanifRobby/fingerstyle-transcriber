@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Songs - Fingerstyle Transcriber</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/style.css">
+    <script src="/page.js"></script>
+    <script src="/songs.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="side"><strong>Fingerstyle Transcriber</strong></div>
+      <nav aria-label="Main">
+        <a href="/songs" aria-current="page">Songs</a>
+        <a href="/computer">This computer</a>
+      </nav>
+      <div class="side end">
+        <button type="button" class="button round" id="theme">
+          <svg class="moon" aria-hidden="true" width="17" height="17" viewBox="0 0 18 18"><path d="M15 11.2A6.6 6.6 0 0 1 6.8 3a6.6 6.6 0 1 0 8.2 8.2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path></svg>
+          <svg class="sun" aria-hidden="true" width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="9" r="3.2"></circle><path d="M9 1.5v1.2M9 15.3v1.2M1.5 9h1.2M15.3 9h1.2M3.7 3.7l.8.8M13.5 13.5l.8.8M3.7 14.3l.8-.8M13.5 4.5l.8-.8"></path></svg>
+        </button>
+      </div>
+    </header>
+    <main>
+      <p class="alert" id="lost" role="alert" hidden></p>
+      <div class="drop" id="drop">
+        <div>
+          <h1>Which song do you want to play?</h1>
+          <p class="soft">Drop audio or video files here. They stay on this computer.</p>
+          <p class="note" id="adding" role="status"></p>
+          <ul class="note" id="refused" role="alert"></ul>
+        </div>
+        <input type="file" id="files" accept="audio/*,video/*" multiple hidden>
+        <button type="button" class="button primary" id="add">Add songs</button>
+      </div>
+      <p class="hidden-text" id="news" role="status"></p>
+      <section id="progress" aria-labelledby="busy" hidden>
+        <h2 class="inset" id="busy">In progress</h2>
+        <ul class="sheet" id="queue"></ul>
+      </section>
+      <section aria-labelledby="done">
+        <h2 class="inset" id="done">Your songs</h2>
+        <ul class="sheet" id="songs"></ul>
+      </section>
+    </main>
+    <template id="queue-row">
+      <li class="row">
+        <div class="song"><strong></strong><span class="note"></span></div>
+        <div class="facts">
+          <strong class="warning">
+            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5L18.5 17.5H1.5zM10 8v4.2M10 14.9v.1"></path></svg>
+            <span class="line"></span>
+          </strong>
+          <span class="note more"></span>
+        </div>
+        <div class="actions"></div>
+      </li>
+    </template>
+    <template id="running-row">
+      <li class="row">
+        <div class="song"><strong></strong><span class="note"></span></div>
+        <ol class="steps"></ol>
+        <div class="actions"><span class="note elapsed"></span></div>
+      </li>
+    </template>
+    <template id="song-row">
+      <li class="row">
+        <div class="song"><strong></strong><span class="note"></span></div>
+        <div class="facts"><strong class="line"></strong><span class="note more"></span></div>
+        <div class="actions"></div>
+      </li>
+    </template>
+  </body>
+</html>

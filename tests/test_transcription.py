@@ -15,7 +15,7 @@ def test_short_gpu_memory_is_explained(monkeypatch):
     monkeypatch.setattr(transcription.torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(transcription.torch.cuda, "mem_get_info", lambda: (2**30, 2**33))
 
-    with pytest.raises(SetupError, match="only 1024 MiB"):
+    with pytest.raises(transcription.GpuBusyError, match="only 1024 MiB"):
         transcription.require_gpu()
 
 
