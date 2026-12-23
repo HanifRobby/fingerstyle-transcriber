@@ -3,6 +3,7 @@ import json
 import numpy as np
 import pretty_midi
 import pytest
+from arrange_help import tone
 
 from fingerstyle_transcriber.corrections import (
     Phrase,
@@ -14,22 +15,9 @@ from fingerstyle_transcriber.corrections import (
     shift_melody,
     write_corrections,
 )
-from fingerstyle_transcriber.tools import SAMPLE_RATE
 
 MAJOR_CHORDS = {"B": ["B:maj", "E:maj", "F#:maj", "C#:min"], "A": ["A:maj", "D:maj", "E:maj"]}
 MAJOR_SCALES = {"B": [59, 61, 63, 64, 66, 68, 70], "A": [57, 59, 61, 62, 64, 66, 68]}
-
-
-def tone(notes, partials=(1, 0.6, 0.4, 0.3, 0.2, 0.1)):
-    samples = np.zeros(int((notes[-1][1] + 1) * SAMPLE_RATE), dtype=np.float32)
-    for start, end, pitch in notes:
-        frequency = pretty_midi.note_number_to_hz(pitch)
-        times = np.arange(int((end - start) * SAMPLE_RATE)) / SAMPLE_RATE
-        first = int(start * SAMPLE_RATE)
-        for number, level in enumerate(partials, 1):
-            wave = level * np.sin(2 * np.pi * number * frequency * times)
-            samples[first : first + len(times)] += wave.astype(np.float32)
-    return samples
 
 
 def scale(start, count, lowest=60):

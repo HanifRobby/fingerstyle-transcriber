@@ -7,11 +7,20 @@ import numpy as np
 import pretty_midi
 from mir_eval import chord as chord_labels
 
+from fingerstyle_transcriber.choices import (
+    NO_CHOICES,
+    change_chords,
+    chosen_octaves,
+    describe_choices,
+    read_choices,
+)
+from fingerstyle_transcriber.chord_names import chord_pitches, read_key, respell
 from fingerstyle_transcriber.lead_sheet import read_grid, read_melody, read_rows
 from fingerstyle_transcriber.percussion import describe_hits, find_hits
 from fingerstyle_transcriber.tools import SAMPLE_RATE, clock
 
 VOCAL_OCTAVES = -1
+CHORD_VELOCITY = 48
 
 SPECTRUM_SIZE = 1 << 15
 PHRASE_GAP_SECONDS = 1.0
@@ -243,6 +252,8 @@ def describe_corrections(report):
                 *change["chord_notes_in_key"], *change["melody_notes_in_key"]
             )
         )
+    if "choices" in report:
+        lines.append(f"changed on the Check page: {describe_choices(report['choices'])}")
     if "hits" in report:
         lines.append(describe_hits(report["hits"]))
     for line in ("instrumental", "vocal"):
@@ -256,9 +267,42 @@ def describe_corrections(report):
     return "\n".join(lines)
 
 
+def settings_by_hand(folder):
+    report = json.loads((folder / "corrections.json").read_text(encoding="utf-8"))
+    settings = {
+        line: report[line]["phrases"][0]["octaves"]
+        for line in ("vocal", "instrumental")
+        if report[line]["source"] != "automatic" and report[line]["phrases"]
+    }
+    if report["keys"]["source"] != "automatic":
+        grid = read_grid(folder / "model")
+        bars = {grid.times[beat]: bar for bar, beat in enumerate(grid.bar_starts, 1)}
+        settings["keys"] = [(bars[start], name) for start, _, name in report["keys"]["keys"]]
+    return settings
+
+
+def spell_chord(piece, keys):
+    if not piece.is_chosen:
+        return piece.label
+    names = [name for start, _, name in keys if start <= float(piece.start_time) + 0.01]
+    return respell(piece.label, read_key(names[-1] if names else keys[0][2]))
+
+
+def change_chord_notes(track, piece):
+    start, end = float(piece.start_time), float(piece.end_time)
+    kept = []
+    for note in track.notes:
+        for left, right in ((note.start, min(note.end, start)), (max(note.start, end), note.end)):
+            if right - left > 0.01:
+                kept.append(pretty_midi.Note(note.velocity, note.pitch, left, right))
+    pitches = chord_pitches(piece.label)
+    track.notes = kept + [pretty_midi.Note(CHORD_VELOCITY, p, start, end) for p in pitches]
+
+
 def write_corrections(folder, samples, vocal=None, instrumental=None, keys=None):
     model = folder / "model"
     grid = read_grid(model)
+    choices = read_choices(folder)
 
     def read_spans(name, kind=str):
         return [(float(a), float(b), kind(value)) for a, b, value in read_rows(model / name)]
@@ -278,8 +322,9 @@ def write_corrections(folder, samples, vocal=None, instrumental=None, keys=None)
         else:
             phrases = decide_octaves(notes, evidence)
 
-        shifts[line] = lambda start, phrases=tuple(phrases): next(
-            (phrase.octaves for phrase in reversed(phrases) if phrase.start <= start + 0.01), 0
+        moves = [(p.start, chosen_octaves(choices, line, asdict(p))) for p in phrases]
+        shifts[line] = lambda start, moves=tuple(moves): next(
+            (octaves for first, octaves in reversed(moves) if first <= start + 0.01), 0
         )
         report[line] = {
             "source": "automatic" if octaves is None else "set by hand",
@@ -309,9 +354,18 @@ def write_corrections(folder, samples, vocal=None, instrumental=None, keys=None)
         "changes": changes,
     }
 
+    if choices != NO_CHOICES:
+        report["choices"] = choices
+    if choices["key"]:
+        final_keys = [(final_keys[0][0], final_keys[-1][1], choices["key"])]
     write_rows(folder / "notation/song_keys.txt", final_keys)
-    for name in ("song_beats.txt", "song_chords.txt", "song_structures.txt"):
+    for name in ("song_beats.txt", "song_structures.txt"):
         write_rows(folder / "notation" / name, read_rows(model / "notation" / name))
+    chords = change_chords(grid, read_rows(model / "notation/song_chords.txt"), choices)
+    write_rows(
+        folder / "notation/song_chords.txt",
+        [(chord.start_time, chord.end_time, spell_chord(chord, final_keys)) for chord in chords],
+    )
 
     _, left_out = read_melody(folder, grid.sixteenth)
     report["left_out_notes"] = [
@@ -327,6 +381,9 @@ def write_corrections(folder, samples, vocal=None, instrumental=None, keys=None)
         line = {"Vocal": "vocal", "Ins": "instrumental"}.get(track.name)
         for note in track.notes if line else ():
             note.pitch += 12 * shifts[line](note.start)
+        for chord in chords if track.name == "Chords" else ():
+            if chord.is_changed:
+                change_chord_notes(track, chord)
     midi.write(str(folder / "transcription.mid"))
 
     (folder / "corrections.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
