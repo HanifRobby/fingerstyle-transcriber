@@ -114,7 +114,8 @@ def nearest_bar(grid, seconds):
 def place_keys(heard, choices):
     if choices["key"]:
         return [read_key(choices["key"])]
-    return [read_key(name, nearest_bar(heard.grid, start)) for start, _, name in heard.keys]
+    starts = [0, *(nearest_bar(heard.grid, start) for start, _, _ in heard.keys[1:])]
+    return [read_key(name, start) for start, (_, _, name) in zip(starts, heard.keys, strict=True)]
 
 
 def key_at(keys, step):

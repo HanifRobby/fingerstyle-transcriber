@@ -127,6 +127,17 @@ def test_more_than_one_key_is_told_with_its_time(web, song):
     ]
 
 
+def test_the_first_key_starts_at_bar_1_when_the_song_starts_late_in_it(web, song):
+    beats = [(0.0, 4, 4, 4), *((i / 2, (i - 1) % 4 + 1, 4, 4) for i in range(1, 42))]
+    rows = "\n".join("\t".join(map(str, row)) for row in beats)
+    (web.songs.output / "heard/model/notation/song_beats.txt").write_text(rows)
+
+    page = read_check(web, song)
+
+    assert (page["bars"][0]["start"], page["bars"][0]["chords"][0]["at"]) == (-1.5, 12)
+    assert page["key"]["places"][0]["bar"] == 1
+
+
 def test_saved_choices_come_back_in_the_answer(web, song):
     sent = {
         "octaves": [{"line": "vocal", "start": 0.0, "octaves": -2}],
