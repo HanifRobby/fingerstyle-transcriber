@@ -3,6 +3,8 @@ const fretMarks = [3, 7, 12, 15, 19];
 const soundUrls = new Map();
 const soundPromises = new Map();
 const mapObservers = new WeakMap();
+const mapSectionItems = new WeakMap();
+const fontObservedSvgs = new WeakSet();
 
 function svgEl(tag, attrs = {}, text) {
   const node = document.createElementNS(svgNs, tag);
@@ -216,14 +218,11 @@ function fitSectionLabels(svg, items) {
   }
 }
 
-function drawNeckMap(svg, bars, maxFret, height, options = {}) {
-  const top = options.top ?? 0;
+function drawSections(ranges, height, options = {}) {
   const labelDx = options.labelDx ?? 8;
-  const total = bars.length;
-  const children = [];
-  const sectionItems = [];
-
-  for (const section of sectionRanges(bars)) {
+  const top = options.top ?? 0;
+  const items = [];
+  const children = ranges.map((section) => {
     const group = svgEl("g");
     const rect = svgEl("rect", {
       x: section.x,
@@ -231,25 +230,53 @@ function drawNeckMap(svg, bars, maxFret, height, options = {}) {
       width: section.w,
       height,
       rx: options.sectionRx ?? 9,
-      fill: "var(--pale)",
+      fill: section.fill ?? "var(--pale)",
     });
     const label = svgEl(
       "text",
       {
-        class: "wide",
+        class: options.labelClass ?? "",
         x: section.x,
         dx: labelDx,
         y: options.labelY ?? top + height + 15,
         "font-size": 12,
-        "font-weight": 500,
-        fill: "var(--soft)",
+        "font-weight": section.weight ?? 500,
+        fill: options.labelFill ?? "var(--soft)",
       },
       section.name,
     );
     group.append(rect, label);
-    sectionItems.push({ rect, label, dx: labelDx });
-    children.push(group);
+    items.push({ rect, label, dx: labelDx });
+    return group;
+  });
+  return { children, items };
+}
+
+function observeSectionLabels(svg, items) {
+  mapSectionItems.set(svg, items);
+  mapObservers.get(svg)?.disconnect();
+  const observer = new ResizeObserver(() => fitSectionLabels(svg, mapSectionItems.get(svg) ?? []));
+  observer.observe(svg);
+  mapObservers.set(svg, observer);
+  fitSectionLabels(svg, items);
+  document.fonts?.ready?.then(() => fitSectionLabels(svg, mapSectionItems.get(svg) ?? []));
+  if (!fontObservedSvgs.has(svg)) {
+    fontObservedSvgs.add(svg);
+    document.fonts?.addEventListener("loadingdone", () => {
+      fitSectionLabels(svg, mapSectionItems.get(svg) ?? []);
+    });
   }
+}
+
+function drawNeckMap(svg, bars, maxFret, height, options = {}) {
+  const top = options.top ?? 0;
+  const total = bars.length;
+  const sections = drawSections(sectionRanges(bars), height, {
+    ...options,
+    labelClass: "wide",
+  });
+  const sectionItems = sections.items;
+  const children = [...sections.children];
 
   let loopRect = null;
   let headRect = null;
@@ -340,12 +367,38 @@ function drawNeckMap(svg, bars, maxFret, height, options = {}) {
   }
 
   svg.replaceChildren(...children);
-  mapObservers.get(svg)?.disconnect();
-  const observer = new ResizeObserver(() => fitSectionLabels(svg, sectionItems));
-  observer.observe(svg);
-  mapObservers.set(svg, observer);
-  fitSectionLabels(svg, sectionItems);
-  document.fonts?.ready?.then(() => fitSectionLabels(svg, sectionItems));
+  observeSectionLabels(svg, sectionItems);
 
   return { loopRect, headRect, blocks };
+}
+
+function blurMouseClicks(root) {
+  root.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (button && event.detail > 0) {
+      button.blur();
+    }
+  });
+}
+
+function listenTransportKeys({ canPlay, canStep, onToggle, onStepBar }) {
+  addEventListener("keydown", (event) => {
+    if (!canStep() || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+      return;
+    }
+    const focused = document.activeElement;
+    if (event.code === "Space") {
+      if (!canPlay() || focused?.matches("button, input, select, textarea, [contenteditable]")) {
+        return;
+      }
+      event.preventDefault();
+      onToggle();
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      if (focused?.matches("input, select, textarea, [contenteditable]")) {
+        return;
+      }
+      event.preventDefault();
+      onStepBar(event.key === "ArrowLeft" ? -1 : 1);
+    }
+  });
 }

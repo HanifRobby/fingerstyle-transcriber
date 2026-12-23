@@ -702,12 +702,7 @@ function setupPlayer() {
   loadSound(version.sounds.recording);
   loadSound(version.sounds.guitar);
 
-  playerEl.addEventListener("click", (event) => {
-    const button = event.target.closest("button");
-    if (button && event.detail > 0) {
-      button.blur();
-    }
-  });
+  blurMouseClicks(playerEl);
 
   playButton.addEventListener("click", togglePlay);
   document.getElementById("slower").addEventListener("click", () => {
@@ -773,30 +768,18 @@ function setupPlayer() {
   });
 }
 
-function handleKey(event) {
-  if (!bars.length || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-    return;
-  }
-  const focused = document.activeElement;
-  if (event.code === "Space") {
-    if (!version.sounds || focused?.matches("button, input, select, textarea, [contenteditable]")) {
-      return;
-    }
-    event.preventDefault();
-    togglePlay();
-  } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-    if (focused?.matches("input, select, textarea, [contenteditable]")) {
-      return;
-    }
-    event.preventDefault();
+listenTransportKeys({
+  canPlay: () => bars.length && Boolean(version.sounds),
+  canStep: () => bars.length > 0,
+  onToggle: togglePlay,
+  onStepBar: (step) => {
     const index = barIndexByNumber.get(currentBar) ?? 0;
-    const step = event.key === "ArrowLeft" ? -1 : 1;
     const nextBar = bars[Math.max(0, Math.min(bars.length - 1, index + step))];
     if (nextBar) {
       goToBar(nextBar.number);
     }
-  }
-}
+  },
+});
 
 saveMenu.addEventListener("toggle", (event) => {
   if (event.newState === "open") {
@@ -805,8 +788,6 @@ saveMenu.addEventListener("toggle", (event) => {
     saveMenu.style.right = `${Math.max(8, window.innerWidth - rect.right)}px`;
   }
 });
-
-addEventListener("keydown", handleKey);
 
 new ResizeObserver(() => {
   if (!bars.length) {
