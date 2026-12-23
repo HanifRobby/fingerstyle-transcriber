@@ -6,7 +6,7 @@ import sys
 from threading import Thread
 
 import pytest
-from web_help import make_old_song, wait_for, write_wave
+from web_help import add_tab_page, make_old_song, wait_for, write_wave
 
 from fingerstyle_transcriber import model_files
 from fingerstyle_transcriber.web import computer, server, song_queue
@@ -60,7 +60,16 @@ def test_only_this_computer_can_connect(web):
 
 @pytest.mark.parametrize("host", ["evil.example", "127.0.0.1", "127.0.0.1:1", "evil.example:80"])
 def test_a_request_for_another_host_is_refused(web, host):
-    for method, path in (("GET", "/api/songs"), ("GET", "/songs"), ("POST", "/api/download/start")):
+    song = read_songs(web)["songs"][0]["id"]
+    for method, path in (
+        ("GET", "/api/songs"),
+        ("GET", "/songs"),
+        ("GET", f"/api/songs/{song}"),
+        ("GET", f"/song/{song}/tab"),
+        ("GET", f"/files/{song}/easiest/both.mp3"),
+        ("POST", f"/api/songs/{song}/tab"),
+        ("POST", "/api/download/start"),
+    ):
         answer, _ = ask(web, method, path, Host=host, Origin=f"http://{host}")
 
         assert answer.status == 403
@@ -105,6 +114,19 @@ def test_an_added_song_goes_through_the_queue(web, tmp_path):
         "/..%5Csecret.pdf",
         "/pages/songs.html",
         "/server.py",
+        "/api/songs/older",
+        "/api/songs/..",
+        "/api/songs/{song}/tab",
+        "/song/older/tab",
+        "/song/{song}",
+        "/song/{song}/tab/x",
+        "/files/{song}/easiest/tab.pdf",
+        "/files/{song}/easiest/song.json",
+        "/files/{song}/../lead_sheet.pdf",
+        "/files/{song}/easiest/../../lead_sheet.pdf",
+        "/files/{song}/easiest/..%2F..%2Flead_sheet.pdf",
+        "/files/{song}/easiest/..\\..\\lead_sheet.pdf",
+        "/files/../easiest/tab.pdf",
     ],
 )
 def test_paths_that_the_server_does_not_know_give_nothing(web, path):
@@ -138,7 +160,7 @@ def test_unknown_changes_are_refused(web, path):
     assert ask(web, "POST", path)[0].status == 404
 
 
-@pytest.mark.parametrize("length", ["-1", "many", "²"])
+@pytest.mark.parametrize("length", ["-1", "many", "Â²"])
 def test_a_wrong_size_is_refused(web, length):
     with socket.create_connection(("127.0.0.1", web.server_port), timeout=10) as connection:
         here = f"127.0.0.1:{web.server_port}"
@@ -176,3 +198,98 @@ def test_the_server_never_loads_the_model_library():
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
 
     assert result.stdout.strip() == "False"
+
+
+def make_tab_pages(web, title="Song"):
+    folder = web.songs.output / "older"
+    for name in ("tab", "tab/closest"):
+        add_tab_page(folder / name)
+    about = {"title": title, "artist": "Someone", "file": "a.mp3", "kind": "Audio"}
+    state = {"seconds": 171.4, "added": "2026-12-23", "state": "done", "problem": None}
+    web.songs.save(folder, about | state)
+    return read_songs(web)["songs"][0]
+
+
+def test_one_answer_describes_both_versions_of_a_song(web):
+    row = make_tab_pages(web)
+
+    page = json.loads(ask(web, "GET", f"/api/songs/{row['id']}")[1])
+
+    assert row["has_tab_page"]
+    assert (page["title"], page["artist"], page["seconds"]) == ("Song", "Someone", 171.4)
+    easiest, closest = page["versions"]
+    assert (easiest["version"], closest["version"]) == ("easiest", "closest")
+    assert easiest["line"] == "G shapes, standard tuning, capo 4"
+    assert easiest["distance"] == "1 semitone below the recording"
+    assert easiest["bars"][0]["notes"][0]["fret"] == 3
+    assert easiest["sounds"].keys() == {"recording", "both", "guitar"}
+    assert easiest["files"].keys() == {"pdf", "gp5", "musicxml", "midi", "mp3", "slow_mp3"}
+
+
+def test_every_link_of_a_song_gives_its_own_file(web):
+    page = json.loads(ask(web, "GET", f"/api/songs/{make_tab_pages(web)['id']}")[1])
+
+    contents = set()
+    for version in page["versions"]:
+        for link in version["sounds"].values():
+            answer, content = ask(web, "GET", link)
+            assert (answer.status, answer.headers["Content-Type"]) == (200, "audio/mpeg")
+            assert answer.headers["Content-Disposition"] is None
+            contents.add(content)
+        for link in version["files"].values():
+            answer, content = ask(web, "GET", link)
+            assert answer.status == 200
+            assert answer.headers["Content-Disposition"].startswith("attachment; ")
+            contents.add(content)
+    assert len(contents) == 18
+    assert b"closest/closest_slow.mp3" in contents
+
+
+def test_a_hostile_title_stays_inside_the_name_of_a_saved_file(web):
+    row = make_tab_pages(web, title='a"\r\nSet-Cookie: x=1; ../♭')
+
+    answer, _ = ask(web, "GET", f"/files/{row['id']}/closest/tab.pdf")
+
+    assert answer.headers["Set-Cookie"] is None
+    assert answer.headers["Content-Disposition"] == (
+        "attachment; filename*=UTF-8''a%22%0D%0ASet-Cookie%3A%20x%3D1%3B%20..%2F%E2%99%AD"
+        "%20tab%20closest.pdf"
+    )
+
+
+@pytest.mark.parametrize("content", [None, "", "[]", "{", '{"bars": []}'])
+def test_a_song_without_tab_data_has_no_versions(web, content):
+    song = read_songs(web)["songs"][0]["id"]
+    if content is not None:
+        (web.songs.output / "older/tab").mkdir()
+        (web.songs.output / "older/tab/tab_data.json").write_text(content)
+
+    answer, page = ask(web, "GET", f"/api/songs/{song}")
+
+    assert answer.status == 200
+    assert json.loads(page) == {
+        "id": song,
+        "title": "older",
+        "artist": "",
+        "seconds": 171.4,
+        "versions": [],
+    }
+
+
+def test_the_tab_page_of_a_song_opens(web):
+    song = read_songs(web)["songs"][0]["id"]
+
+    answer, content = ask(web, "GET", f"/song/{song}/tab")
+
+    assert answer.status == 200
+    assert b"/tab.js" in content
+
+
+def test_a_tab_is_only_made_for_this_page(web):
+    song = make_tab_pages(web)["id"]
+    (web.songs.output / "older/source").write_bytes(b"sound")
+
+    refused, _ = ask(web, "POST", f"/api/songs/{song}/tab", Origin="http://evil.example")
+
+    assert refused.status == 403
+    assert read_songs(web)["queue"] == []

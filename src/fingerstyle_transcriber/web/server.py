@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 from fingerstyle_transcriber.web.download import Download
 from fingerstyle_transcriber.web.parts import describe_computer
 from fingerstyle_transcriber.web.results import PDF_FILES, finished_songs
+from fingerstyle_transcriber.web.song_page import describe_song_page, find_file
 from fingerstyle_transcriber.web.song_queue import QueueError, SongQueue
 from fingerstyle_transcriber.web.songs import Songs, UploadError
 
@@ -15,11 +16,15 @@ PAGES = Path(__file__).with_name("pages")
 PAGE_FILES = {
     "/songs": ("songs.html", "text/html; charset=utf-8"),
     "/computer": ("computer.html", "text/html; charset=utf-8"),
-    **{f"/{name}.js": (f"{name}.js", "text/javascript") for name in ("page", "songs", "computer")},
+    **{
+        f"/{name}.js": (f"{name}.js", "text/javascript")
+        for name in ("page", "songs", "computer", "tab")
+    },
     "/style.css": ("style.css", "text/css"),
 }
 CONTENT_RULES = (
-    "default-src 'self'; img-src data:; style-src 'self' https://fonts.googleapis.com; "
+    "default-src 'self'; img-src data:; media-src 'self' blob:; "
+    "style-src 'self' https://fonts.googleapis.com; "
     "font-src https://fonts.gstatic.com; frame-ancestors 'none'; "
     "base-uri 'none'; form-action 'none'"
 )
@@ -94,17 +99,27 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/computer":
             self.send_json(describe_computer(self.server.download))
         else:
-            self.send_pdf(path)
+            self.read_song(path.split("/")[1:])
 
-    def send_pdf(self, path):
-        _, *parts = path.split("/")
-        if len(parts) == 3 and parts[0] == "pdf" and parts[2] in PDF_FILES:
-            folder = self.server.songs.folders().get(parts[1])
-            file = folder and folder / PDF_FILES[parts[2]]
-            if file and file.is_file():
+    def read_song(self, parts):
+        songs = self.server.songs
+        match parts:
+            case ["api", "songs", song] if page := describe_song_page(songs, song):
+                self.send_json(page)
+            case ["song", song, "tab"] if song in songs.folders():
+                self.send_content((PAGES / "tab.html").read_bytes(), "text/html; charset=utf-8")
+            case ["pdf", song, name] if file := self.find_pdf(song, name):
                 self.send_content(file.read_bytes(), "application/pdf")
-                return
-        self.send_missing()
+            case ["files", song, version, name] if found := find_file(songs, song, version, name):
+                file, kind, headers = found
+                self.send_content(file.read_bytes(), kind, headers=headers)
+            case _:
+                self.send_missing()
+
+    def find_pdf(self, song, name):
+        folder = self.server.songs.folders().get(song)
+        file = folder and name in PDF_FILES and folder / PDF_FILES[name]
+        return file if file and file.is_file() else None
 
     def change(self, path, query):
         queue, download = self.server.queue, self.server.download
@@ -141,11 +156,11 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self, content, status=HTTPStatus.OK):
         self.send_content(json.dumps(content).encode(), "application/json", status)
 
-    def send_content(self, content, kind, status=HTTPStatus.OK):
+    def send_content(self, content, kind, status=HTTPStatus.OK, headers=None):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(content)))
-        for name, value in SAFETY_HEADERS.items():
+        for name, value in (SAFETY_HEADERS | (headers or {})).items():
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(content)

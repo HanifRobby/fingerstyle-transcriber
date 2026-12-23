@@ -47,6 +47,24 @@ def make_old_song(output, name, unsure=0, tab=None):
     return folder
 
 
+def add_tab_page(tab):
+    chord = {"at": 0, "name": "G", "continues": False}
+    note = {"at": 0, "length": 4, "string": 1, "fret": 3, "role": "melody", "tied": False}
+    data = {
+        "shapes": "G major shapes, sounds in B major",
+        "tuning": "standard tuning",
+        "capo": 4,
+        "transpose": -1,
+        "bars": [{"number": 1, "start": 0.5, "chords": [chord], "notes": [note]}],
+    }
+    tab.mkdir(parents=True, exist_ok=True)
+    (tab / "tab_data.json").write_text(json.dumps(data))
+    endings = (".pdf", ".gp5", ".musicxml", ".mid", ".mp3", "_slow.mp3")
+    names = [f"{tab.name}{ending}" for ending in endings]
+    for name in (*names, "recording.mp3", "both.mp3", "guitar.mp3"):
+        (tab / name).write_text(f"{tab.name}/{name}")
+
+
 def wait_for(condition, seconds=20):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
