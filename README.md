@@ -49,6 +49,8 @@ uv sync
 
 4. **Arrange.** The easiest tab is written to `output/song/tab` as MusicXML, PDF, Guitar Pro, MIDI, text and MP3. When another set of hand shapes is closer to the pitch of the recording and at most 25% harder by the program's own measure, a second tab is written to `output/song/tab/closest`. Choose one version yourself with `--tuning`, `--capo` and `--transpose`. Add `--title` and `--artist` for the heading, and `--bars 1-8` for a part of the song. When only the vocal or only the instrumental line pushes the hand high up the neck, the command names the octave option that gives an easier tab.
 
+   When the drums of a song in 4/4 or 2/4 have a clear backbeat, the tab gets percussive hits, written as X, on beats 2 and 4. They follow the recording and are left out where a low string is played. `--no-hits` turns them off.
+
    ```sh
    uv run python -m fingerstyle_transcriber.arrange output/song output/song/tab
    ```
@@ -63,6 +65,7 @@ uv sync
 
 - The arranger needs a song that is mostly in quarter notes, such as 4/4 or 3/4. Single irregular bars are kept, but a song in 6/8 is refused.
 - The transcription makes mistakes. Check the melody, chords and keys by ear before using a tab.
+- Percussive hits can appear in a song without drums, when other instruments accent beats 2 and 4. The MIDI file leaves them out, and MuseScore shows them as 0 on the tab staff of the MusicXML file.
 - Playability is checked by rules for hand position, stretch and speed, not by a guitarist.
 
 ## License
