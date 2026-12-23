@@ -471,8 +471,8 @@ function updateControls() {
   setText(timeLabel, `${clock(currentTime)} of ${clock(totalSeconds)}`);
   setText(speedLabel, `${speed}%`);
 
-  playIcon.hidden = playing;
-  pauseIcon.hidden = !playing;
+  playIcon.toggleAttribute("hidden", playing);
+  pauseIcon.toggleAttribute("hidden", !playing);
   playButton.ariaLabel = playing ? "Pause" : "Play";
 
   for (const button of soundGroup.querySelectorAll("button")) {

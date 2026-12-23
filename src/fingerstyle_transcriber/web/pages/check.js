@@ -85,8 +85,8 @@ const sound = createCheckSound({
     updatePlayhead();
   },
   onState: (isPlaying) => {
-    playIcon.hidden = isPlaying;
-    pauseIcon.hidden = !isPlaying;
+    playIcon.toggleAttribute("hidden", isPlaying);
+    pauseIcon.toggleAttribute("hidden", !isPlaying);
     playButton.ariaLabel = isPlaying ? "Pause" : "Play";
   },
   onLoading: (isLoading) => {
