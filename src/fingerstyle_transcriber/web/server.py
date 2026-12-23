@@ -18,7 +18,7 @@ PAGE_FILES = {
     "/computer": ("computer.html", "text/html; charset=utf-8"),
     **{
         f"/{name}.js": (f"{name}.js", "text/javascript")
-        for name in ("page", "songs", "computer", "tab")
+        for name in ("page", "songs", "computer", "song", "tab", "versions")
     },
     "/style.css": ("style.css", "text/css"),
 }
@@ -106,8 +106,8 @@ class Handler(BaseHTTPRequestHandler):
         match parts:
             case ["api", "songs", song] if page := describe_song_page(songs, song):
                 self.send_json(page)
-            case ["song", song, "tab"] if song in songs.folders():
-                self.send_content((PAGES / "tab.html").read_bytes(), "text/html; charset=utf-8")
+            case ["song", song, kind] if kind in ("tab", "versions") and song in songs.folders():
+                self.send_content((PAGES / f"{kind}.html").read_bytes(), "text/html; charset=utf-8")
             case ["pdf", song, name] if file := self.find_pdf(song, name):
                 self.send_content(file.read_bytes(), "application/pdf")
             case ["files", song, version, name] if found := find_file(songs, song, version, name):

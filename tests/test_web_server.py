@@ -66,6 +66,7 @@ def test_a_request_for_another_host_is_refused(web, host):
         ("GET", "/songs"),
         ("GET", f"/api/songs/{song}"),
         ("GET", f"/song/{song}/tab"),
+        ("GET", f"/song/{song}/versions"),
         ("GET", f"/files/{song}/easiest/both.mp3"),
         ("POST", f"/api/songs/{song}/tab"),
         ("POST", "/api/download/start"),
@@ -118,8 +119,10 @@ def test_an_added_song_goes_through_the_queue(web, tmp_path):
         "/api/songs/..",
         "/api/songs/{song}/tab",
         "/song/older/tab",
+        "/song/older/versions",
         "/song/{song}",
         "/song/{song}/tab/x",
+        "/song/{song}/versions/x",
         "/files/{song}/easiest/tab.pdf",
         "/files/{song}/easiest/song.json",
         "/files/{song}/../lead_sheet.pdf",
@@ -283,6 +286,15 @@ def test_the_tab_page_of_a_song_opens(web):
 
     assert answer.status == 200
     assert b"/tab.js" in content
+
+
+def test_the_versions_page_of_a_song_opens(web):
+    song = read_songs(web)["songs"][0]["id"]
+
+    answer, content = ask(web, "GET", f"/song/{song}/versions")
+
+    assert answer.status == 200
+    assert b"/versions.js" in content
 
 
 def test_a_tab_is_only_made_for_this_page(web):
