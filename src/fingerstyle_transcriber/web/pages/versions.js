@@ -86,14 +86,14 @@ function findPeakBar(version) {
   return { peakIndex, peakBar: version.bars[peakIndex] ?? null };
 }
 
-function buildCard(song, version, index, sharedMaxFret, showSuggested) {
+function buildCard(song, version, index, sharedMaxFret) {
   const card = fromTemplate("version-card");
   card.ariaLabel = version.line;
   card.querySelector("h2").textContent = version.line;
   card.querySelector(".distance").textContent = version.distance;
   card.querySelector(".fret").textContent = String(version.highest_fret);
   card.querySelector(".moves").textContent = String(version.hand_moves);
-  card.querySelector(".suggested").hidden = !(index === 0 && showSuggested);
+  card.querySelector(".suggested").hidden = index > 0 || song.versions.length === 1;
 
   const openLink = card.querySelector(".open-tab");
   openLink.href =
@@ -170,15 +170,9 @@ async function showVersions() {
     summary.textContent = "Both keep every melody note.";
   }
 
-  const first = song.versions[0];
-  const second = song.versions[1];
-  const showSuggested =
-    song.versions.length === 2 &&
-    !(first.highest_fret > second.highest_fret && first.hand_moves > second.hand_moves);
-
   const sharedMaxFret = Math.max(1, ...song.versions.map((item) => item.highest_fret));
   const cards = song.versions.map((version, index) =>
-    buildCard(song, version, index, sharedMaxFret, showSuggested),
+    buildCard(song, version, index, sharedMaxFret),
   );
   listEl.replaceChildren(...cards);
   document.getElementById("versions-intro").hidden = false;
