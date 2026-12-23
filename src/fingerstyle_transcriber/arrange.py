@@ -246,13 +246,17 @@ def is_easier(choice, other):
     return is_as_easy and (fret, shifts) != (other_fret, other_shifts)
 
 
+def has_lower_hand(choice, other):
+    return highest_fret(choice[0]) < highest_fret(other[0]) and is_easier(choice, other)
+
+
 def easiest_first(ranking):
     if not ranking:
         return []
     ranking = by_cost(ranking)
-    easier = [c for c in within_cost(ranking, NEARLY_SAME_COST) if is_easier(c, ranking[0])]
+    lower = [c for c in within_cost(ranking, NEARLY_SAME_COST) if has_lower_hand(c, ranking[0])]
     chosen = next(
-        (c for c in easier if not any(is_easier(other, c) for other in easier)), ranking[0]
+        (c for c in lower if not any(has_lower_hand(other, c) for other in lower)), ranking[0]
     )
     return [chosen, *(choice for choice in ranking if choice is not chosen)]
 
@@ -264,14 +268,7 @@ def climbs(ranking):
 def easier_than(recorded, ranking):
     if not recorded:
         return ranking
-    before = recorded[0]
-    return easiest_first(
-        [
-            choice
-            for choice in ranking
-            if is_easier(choice, before) and highest_fret(choice[0]) < highest_fret(before[0])
-        ]
-    )
+    return easiest_first([choice for choice in ranking if has_lower_hand(choice, recorded[0])])
 
 
 def version_frets(ranking):

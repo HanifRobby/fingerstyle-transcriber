@@ -254,13 +254,13 @@ def test_a_lower_tab_with_more_position_shifts_is_not_easier():
     ("other", "is_chosen"),
     [
         ((104, 12, 1, 5), True),
-        ((104, 14, 1, 1), True),
+        ((104, 14, 1, 1), False),
         ((104, 12, 1, 5, 1), False),
         ((104, 14, 1, 5), False),
         ((112, 9, 1, 1), False),
     ],
 )
-def test_an_easier_hand_at_nearly_the_same_cost_comes_first(other, is_chosen):
+def test_a_lower_hand_at_nearly_the_same_cost_comes_first(other, is_chosen):
     cheapest = fake_arrangement(100, 14, 1, 5), "cheapest"
     middle = fake_arrangement(102, 15, 1, 5), "middle"
     other = fake_arrangement(*other), "other"
