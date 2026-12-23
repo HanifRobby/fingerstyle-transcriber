@@ -1,0 +1,56 @@
+import json
+import time
+import wave
+
+import numpy as np
+
+from fingerstyle_transcriber.tools import run_ffmpeg
+
+
+def write_wave(path, seconds=1):
+    noise = np.random.default_rng(7).integers(-3000, 3000, 8000 * seconds, dtype="<i2")
+    with wave.open(str(path), "wb") as file:
+        file.setparams((1, 2, 8000, 0, "NONE", ""))
+        file.writeframes(noise.tobytes())
+    return path
+
+
+def write_tagged_song(path, **tags):
+    source = write_wave(path.with_suffix(".wav"))
+    options = [part for name, value in tags.items() for part in ("-metadata", f"{name}={value}")]
+    run_ffmpeg("-i", source, *options, path)
+    return path
+
+
+def write_mute_video(path):
+    run_ffmpeg("-f", "lavfi", "-i", "color=size=64x64:rate=5:duration=2", path)
+    return path
+
+
+def make_old_song(output, name, unsure=0, tab=None):
+    folder = output / name
+    (folder / "notation").mkdir(parents=True)
+    (folder / "notation/song_beats.txt").write_text("0.0\t1\t4\t4\n")
+    (folder / "lead_sheet.pdf").write_bytes(b"%PDF lead sheet")
+    (folder / "model").mkdir()
+    (folder / "model/result.json").write_text(json.dumps({"duration_seconds": 171.4}))
+    phrases = [{"sure": True}, *[{"sure": False}] * unsure]
+    lines = {
+        "vocal": {"source": "automatic", "phrases": phrases},
+        "instrumental": {"source": "set by hand", "phrases": [{"sure": False}]},
+    }
+    (folder / "corrections.json").write_text(json.dumps(lines))
+    if tab:
+        (folder / "tab").mkdir()
+        (folder / "tab/numbers.json").write_text(json.dumps([tab]))
+        (folder / "tab/tab.pdf").write_bytes(b"%PDF tab")
+    return folder
+
+
+def wait_for(condition, seconds=20):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if found := condition():
+            return found
+        time.sleep(0.05)
+    raise AssertionError("it did not happen in time")
