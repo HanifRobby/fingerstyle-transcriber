@@ -208,6 +208,18 @@ def test_a_choice_that_no_longer_fits_is_left_out(song):
     }
 
 
+def test_the_last_bar_can_be_changed_when_the_recording_ends_before_it(song):
+    chords = song / "model/notation/song_chords.txt"
+    chords.write_text("0\t7\tEb:maj\n7\t18\tC:min")
+    choose(song, chords=[chord(10, 0, "Gm"), chord(10, 8, "Fm")])
+
+    write_corrections(song, SOUND)
+
+    changed = read_song(song)[0].chords[-2:]
+    assert [(c.start, c.end, c.root) for c in changed] == [(144, 152, 7), (152, 160, 5)]
+    write_lead_sheet(song, "Song")
+
+
 def test_the_arranger_reads_the_changed_song(song):
     choose(song, chords=[chord(2, 8, "C/E")], key="C:minor")
     write_corrections(song, SOUND)

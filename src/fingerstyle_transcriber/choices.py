@@ -50,10 +50,11 @@ def check_choices(sent, grid, chord_rows, phrases):
     if not has_right_fields(sent):
         raise ChoiceError("The changes could not be read. Load the page again.")
 
+    places = chord_places(grid, chord_rows)
     chords = {}
     for choice in sent["chords"]:
         label = parse_chord(choice["name"])
-        step = find_step(grid, chord_rows, choice)
+        step = places.get((choice["bar"], choice["at"]))
         if step is None:
             raise ChoiceError("A change does not fit this song. Load the page again.")
         chords[step] = label
@@ -66,9 +67,7 @@ def check_choices(sent, grid, chord_rows, phrases):
             raise ChoiceError("A change does not fit this song. Load the page again.")
         octaves[choice["line"], phrase["start"]] = choice["octaves"], phrase["octaves"]
 
-    bars = bar_edges(grid)
-    kept = [piece.start for piece in split_chords(grid, chord_rows, chords) if piece.is_chosen]
-    places = [(bisect_right(bars, step), step) for step in kept]
+    kept = {piece.start for piece in split_chords(grid, chord_rows, chords) if piece.is_chosen}
     return {
         "octaves": [
             {"line": line, "start": start, "octaves": chosen}
@@ -76,7 +75,9 @@ def check_choices(sent, grid, chord_rows, phrases):
             if chosen != found
         ],
         "chords": [
-            {"bar": bar, "at": step - bars[bar - 1], "chord": chords[step]} for bar, step in places
+            {"bar": bar, "at": at, "chord": chords[step]}
+            for (bar, at), step in places.items()
+            if step in kept
         ],
         "key": sent["key"],
     }
@@ -113,33 +114,37 @@ def bar_edges(grid):
     return [round(line * STEPS_PER_BEAT) for line in grid.barlines]
 
 
-def find_step(grid, chord_rows, choice):
+def chord_spans(grid, chord_rows):
+    spans = [[grid.sixteenth(float(time)) for time in row[:2]] for row in chord_rows]
+    if spans:
+        spans[-1][1] = bar_edges(grid)[-1]
+    return spans
+
+
+def chord_places(grid, chord_rows):
     edges = bar_edges(grid)
-    if not 1 <= choice["bar"] < len(edges) or choice["at"] < 0:
-        return None
-    step = edges[choice["bar"] - 1] + choice["at"]
-    beats = {round(offset * STEPS_PER_BEAT) for offset in grid.beat_offsets}
-    is_heard = any(
-        grid.sixteenth(float(start)) <= step < grid.sixteenth(float(end))
-        for start, end, _ in chord_rows
-    )
-    return step if step in beats and step < edges[choice["bar"]] and is_heard else None
+    heard = {step for start, end in chord_spans(grid, chord_rows) for step in range(start, end)}
+    beats = {round(offset * STEPS_PER_BEAT) for offset in grid.beat_offsets} & heard
+    bars = ((bisect_right(edges, step), step) for step in sorted(beats))
+    return {(bar, step - edges[bar - 1]): step for bar, step in bars}
 
 
 def change_chords(grid, chord_rows, choices):
-    places = {find_step(grid, chord_rows, c): c["chord"] for c in choices["chords"]}
-    places.pop(None, None)
-    return split_chords(grid, chord_rows, places)
+    places = chord_places(grid, chord_rows)
+    chosen = {places.get((c["bar"], c["at"])): c["chord"] for c in choices["chords"]}
+    chosen.pop(None, None)
+    return split_chords(grid, chord_rows, chosen)
 
 
 def fitting_choices(choices, grid, chord_rows, phrases):
+    places = chord_places(grid, chord_rows)
     return choices | {
         "octaves": [
             choice
             for choice in choices["octaves"]
             if any(starts_at(phrase, choice) for phrase in phrases[choice["line"]])
         ],
-        "chords": [c for c in choices["chords"] if find_step(grid, chord_rows, c) is not None],
+        "chords": [c for c in choices["chords"] if (c["bar"], c["at"]) in places],
     }
 
 
@@ -147,8 +152,8 @@ def split_chords(grid, chord_rows, places):
     edges = bar_edges(grid)
     pieces = []
 
-    for start_time, end_time, heard in chord_rows:
-        start, end = grid.sixteenth(float(start_time)), grid.sixteenth(float(end_time))
+    spans = chord_spans(grid, chord_rows)
+    for (start_time, end_time, heard), (start, end) in zip(chord_rows, spans, strict=True):
         last = ChordPiece(start, end, start_time, end_time, heard, heard)
         chosen = {step for step in places if start <= step < end}
         next_bars = {edges[bisect_right(edges, step)] for step in chosen}
@@ -167,7 +172,8 @@ def split_chords(grid, chord_rows, places):
             if step > last.start:
                 time = str(grid.seconds(step))
                 pieces.append(replace(last, end=step, end_time=time))
-                piece = replace(piece, start=step, start_time=time)
+                piece_end = max(end_time, time, key=float)
+                piece = replace(piece, start=step, start_time=time, end_time=piece_end)
             last = piece
         pieces.append(last)
     return pieces

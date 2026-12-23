@@ -296,7 +296,9 @@ def change_chord_notes(track, piece):
             if right - left > 0.01:
                 kept.append(pretty_midi.Note(note.velocity, note.pitch, left, right))
     pitches = chord_pitches(piece.label)
-    track.notes = kept + [pretty_midi.Note(CHORD_VELOCITY, p, start, end) for p in pitches]
+    if end > start:
+        kept += [pretty_midi.Note(CHORD_VELOCITY, pitch, start, end) for pitch in pitches]
+    track.notes = kept
 
 
 def write_corrections(folder, samples, vocal=None, instrumental=None, keys=None):

@@ -94,7 +94,7 @@ class BeatGrid:
         first, last = self.beat_offsets[0], self.beat_offsets[-1]
         beyond = min(0, quarter - first) + max(0, quarter - last)
         inside = float(np.interp(quarter, self.beat_offsets, self.times))
-        return inside + beyond * self.quarter_seconds()
+        return inside + beyond * self.quarter_seconds() if beyond else inside
 
     def quarter_seconds(self, first=0, last=None):
         times, offsets = self.times[first:last], self.beat_offsets[first:last]
