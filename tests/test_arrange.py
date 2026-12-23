@@ -15,6 +15,7 @@ from fingerstyle_transcriber.arrange import (
     describe_moves,
     describe_tab,
     easier_than,
+    easiest_first,
     explain_failure,
     highest_fret,
     lower_high_phrases,
@@ -232,16 +233,41 @@ def test_a_climbing_line_set_by_hand_keeps_its_ranking(one_thread):
     assert ranking is recorded
 
 
-def test_a_lower_tab_with_more_position_shifts_is_not_easier():
-    def choice(fret, *positions):
-        hands = [(step, SimpleNamespace(position=p)) for step, p in enumerate(positions)]
-        return SimpleNamespace(notes=[SimpleNamespace(fret=fret)], hands=hands), None
+def fake_arrangement(cost, fret, *positions):
+    hands = [(step, SimpleNamespace(position=p)) for step, p in enumerate(positions)]
+    return SimpleNamespace(cost=cost, notes=[SimpleNamespace(fret=fret)], hands=hands)
 
-    recorded = [choice(12, 1, 1, 5)]
-    calm, busy, high = choice(9, 1, 5, 5), choice(9, 1, 5, 1), choice(12, 1, 1, 1)
+
+def test_a_lower_tab_with_more_position_shifts_is_not_easier():
+    recorded = [(fake_arrangement(100, 12, 1, 1, 5), None)]
+    calm = fake_arrangement(100, 9, 1, 5, 5), None
+    busy = fake_arrangement(100, 9, 1, 5, 1), None
+    high = fake_arrangement(100, 12, 1, 1, 1), None
 
     assert easier_than(recorded, [calm, busy, high]) == [calm]
     assert easier_than([], [busy]) == [busy]
+
+
+@pytest.mark.parametrize(
+    ("other", "is_chosen"),
+    [
+        ((104, 12, 1, 5), True),
+        ((104, 14, 1, 1), True),
+        ((104, 12, 1, 5, 1), False),
+        ((104, 14, 1, 5), False),
+        ((112, 9, 1, 1), False),
+    ],
+)
+def test_an_easier_hand_at_nearly_the_same_cost_comes_first(other, is_chosen):
+    cheapest = fake_arrangement(100, 14, 1, 5), "cheapest"
+    middle = fake_arrangement(102, 15, 1, 5), "middle"
+    other = fake_arrangement(*other), "other"
+
+    names = [name for _, name in easiest_first([other, middle, cheapest])]
+
+    assert names[0] == ("other" if is_chosen else "cheapest")
+    assert sorted(names) == ["cheapest", "middle", "other"]
+    assert names[1:] == [name for name in ("cheapest", "middle", "other") if name != names[0]]
 
 
 def test_only_lines_without_a_hand_set_octave_can_move(tmp_path):
@@ -289,7 +315,7 @@ def test_a_shape_that_fails_at_its_lowest_capo_is_tried_higher(monkeypatch, one_
     def fake_arrange(song, option):
         _, capo, transpose = option
         works = transpose == capo or option == (STANDARD_TUNING, 5, 3)
-        return SimpleNamespace(cost=10 + capo) if works else None
+        return fake_arrangement(10 + capo, 5, 1) if works else None
 
     monkeypatch.setattr("fingerstyle_transcriber.arrange.arrange_option", fake_arrange)
     options = [(STANDARD_TUNING, capo, capo + offset) for capo in range(8) for offset in (0, -2)]

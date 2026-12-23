@@ -55,6 +55,7 @@ WORKERS = 6
 WRITTEN_OPTIONS = 5
 COMPARED_SHAPES = 3
 REASONABLE_EXTRA_COST = 0.25
+NEARLY_SAME_COST = 0.06
 HIGH_FRET = 10
 
 
@@ -213,16 +214,13 @@ def rank_options(song, options):
         ranking = by_cost(find_playable([capos[0] for capos in shapes.values()]))
         settled = {shape(option) for _, option in ranking[COMPARED_SHAPES:]}
         others = [capos[1:] for key, capos in shapes.items() if key not in settled]
-        return by_cost(ranking + find_playable(list(chain.from_iterable(others))))
+        return easiest_first(ranking + find_playable(list(chain.from_iterable(others))))
 
 
 def closest_to_recording(ranking):
-    easiest, _ = ranking[0]
-    limit = easiest.cost + REASONABLE_EXTRA_COST * abs(easiest.cost)
     best_of_shape = {}
-    for choice in ranking:
-        if choice[0].cost <= limit:
-            best_of_shape.setdefault(shape(choice[1]), choice)
+    for choice in within_cost(ranking, REASONABLE_EXTRA_COST):
+        best_of_shape.setdefault(shape(choice[1]), choice)
     closest = min(best_of_shape.values(), key=lambda choice: abs(choice[1][2]))
     return None if closest is ranking[0] else closest
 
@@ -236,6 +234,29 @@ def count_shifts(arrangement):
     return sum(before != after for before, after in pairwise(hands))
 
 
+def within_cost(ranking, extra):
+    lowest = min(arrangement.cost for arrangement, _ in ranking)
+    return [choice for choice in ranking if choice[0].cost <= lowest + extra * abs(lowest)]
+
+
+def is_easier(choice, other):
+    fret, other_fret = highest_fret(choice[0]), highest_fret(other[0])
+    shifts, other_shifts = count_shifts(choice[0]), count_shifts(other[0])
+    is_as_easy = fret <= other_fret and shifts <= other_shifts
+    return is_as_easy and (fret, shifts) != (other_fret, other_shifts)
+
+
+def easiest_first(ranking):
+    if not ranking:
+        return []
+    ranking = by_cost(ranking)
+    easier = [c for c in within_cost(ranking, NEARLY_SAME_COST) if is_easier(c, ranking[0])]
+    chosen = next(
+        (c for c in easier if not any(is_easier(other, c) for other in easier)), ranking[0]
+    )
+    return [chosen, *(choice for choice in ranking if choice is not chosen)]
+
+
 def climbs(ranking):
     return highest_fret(ranking[0][0]) > HIGH_FRET
 
@@ -243,13 +264,14 @@ def climbs(ranking):
 def easier_than(recorded, ranking):
     if not recorded:
         return ranking
-    before = recorded[0][0]
-    return [
-        choice
-        for choice in ranking
-        if highest_fret(choice[0]) < highest_fret(before)
-        and count_shifts(choice[0]) <= count_shifts(before)
-    ]
+    before = recorded[0]
+    return easiest_first(
+        [
+            choice
+            for choice in ranking
+            if is_easier(choice, before) and highest_fret(choice[0]) < highest_fret(before[0])
+        ]
+    )
 
 
 def lower_high_phrases(song, recorded, options, lines):
