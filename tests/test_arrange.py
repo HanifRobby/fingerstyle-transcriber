@@ -1,5 +1,6 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from types import SimpleNamespace
 from xml.etree import ElementTree
 
@@ -8,19 +9,22 @@ import pretty_midi
 import pytest
 
 from fingerstyle_transcriber.arrange import (
+    automatic_lines,
     check_meter,
     closest_to_recording,
+    describe_moves,
     describe_tab,
+    easier_than,
     explain_failure,
+    highest_fret,
+    lower_high_phrases,
     main,
-    octave_hint,
     pickup_start,
     rank_options,
     read_song,
 )
 from fingerstyle_transcriber.arrangement import (
     BASS,
-    MELODY,
     NO_CHORD,
     ArrangerSettings,
     Chord,
@@ -30,6 +34,7 @@ from fingerstyle_transcriber.arrangement import (
 )
 from fingerstyle_transcriber.fretboard import STANDARD_TUNING, Guitar
 from fingerstyle_transcriber.notation import Key, Sheet, expected_notes
+from fingerstyle_transcriber.octaves import LINES
 from fingerstyle_transcriber.playability import bar_and_beat, find_violations, missing_melody
 from fingerstyle_transcriber.tab_export import (
     read_gp5,
@@ -165,32 +170,102 @@ def test_irregular_bars_reach_every_export(tmp_path):
     ]
 
 
-@pytest.mark.parametrize(
-    ("vocal", "instrumental", "line"), [(64, 79, "instrumental"), (79, 64, "vocal")]
-)
-def test_a_line_that_alone_goes_high_is_named(vocal, instrumental, line):
-    chord = Chord(0, 32, 0, "maj", frozenset((0, 4, 7)), 0)
-    melody = (MelodyNote(0, 8, vocal), MelodyNote(16, 24, instrumental, "instrumental"))
-    arrangement = arrange(Song(melody, (chord,), 32, 90), Guitar(), ArrangerSettings())
-
-    assert f"--{line}-octaves -1" in octave_hint(arrangement, {}, highest=8)
-    assert octave_hint(arrangement, {line: -2}, highest=8) is None
-    assert octave_hint(arrangement, {}, highest=20) is None
-
-
-@pytest.mark.parametrize(("vocal_fret", "is_named"), [(5, True), (14, True), (15, False)])
-def test_a_line_is_named_when_it_goes_clearly_higher_than_the_other(vocal_fret, is_named):
-    chord = Chord(0, 32, 0, "maj", frozenset((0, 4, 7)), 0)
-    melody = (MelodyNote(0, 8, 64), MelodyNote(16, 24, 79, "instrumental"))
-    notes = tuple(
-        SimpleNamespace(start=start, fret=fret, role=MELODY)
-        for start, fret in ((0, vocal_fret), (16, 17))
+def make_song(*notes):
+    melody = tuple(
+        MelodyNote(16 * bar, 16 * bar + 8, pitch, line) for bar, (line, pitch) in enumerate(notes)
     )
-    arrangement = SimpleNamespace(song=Song(melody, (chord,), 32, 90), notes=notes)
+    end = 16 * len(notes)
+    return Song(melody, (Chord(0, end, 0, "maj", frozenset((0, 4, 7)), 0),), end, 90)
 
-    hint = octave_hint(arrangement, {"vocal": -1, "instrumental": 0})
 
-    assert (hint is not None and "--instrumental-octaves -1" in hint) == is_named
+def lower_song(song, options, lines=LINES):
+    recorded = rank_options(song, options)
+    return recorded, lower_high_phrases(song, recorded, options, lines)
+
+
+def played_pitches(ranking):
+    return [note.pitch for note in ranking[0][0].song.melody]
+
+
+STANDARD_ONLY = [(STANDARD_TUNING, 0, 0)]
+
+
+def test_a_refused_song_becomes_playable_with_the_fewest_moved_phrases(one_thread):
+    song = make_song(("vocal", 72), ("instrumental", 74), ("instrumental", 90))
+
+    recorded, ranking = lower_song(song, STANDARD_ONLY)
+
+    assert recorded == []
+    assert played_pitches(ranking) == [72, 74, 78]
+
+
+def test_a_line_that_climbs_moves_down_when_the_tab_gets_easier(one_thread):
+    song = make_song(("vocal", 64), ("instrumental", 79))
+
+    recorded, ranking = lower_song(song, STANDARD_ONLY)
+
+    assert highest_fret(recorded[0][0]) > 10 >= highest_fret(ranking[0][0])
+    assert played_pitches(ranking) == [64, 67]
+
+
+def test_a_climbing_phrase_moves_also_when_the_melody_gets_wider(one_thread):
+    song = make_song(("vocal", 57), ("vocal", 74), ("instrumental", 60), ("instrumental", 81))
+    song = replace(song, melody=(*song.melody[:3], replace(song.melody[3], start=40)))
+
+    recorded, ranking = lower_song(song, STANDARD_ONLY)
+
+    assert highest_fret(ranking[0][0]) < highest_fret(recorded[0][0])
+    assert played_pitches(ranking) == [57, 74, 48, 69]
+
+
+def test_a_low_song_keeps_its_ranking(one_thread):
+    recorded, ranking = lower_song(make_song(("vocal", 64), ("instrumental", 72)), STANDARD_ONLY)
+
+    assert ranking is recorded
+
+
+def test_a_climbing_line_set_by_hand_keeps_its_ranking(one_thread):
+    song = make_song(("vocal", 64), ("instrumental", 79))
+
+    recorded, ranking = lower_song(song, STANDARD_ONLY, ["vocal"])
+
+    assert ranking is recorded
+
+
+def test_a_lower_tab_with_more_position_shifts_is_not_easier():
+    def choice(fret, *positions):
+        hands = [(step, SimpleNamespace(position=p)) for step, p in enumerate(positions)]
+        return SimpleNamespace(notes=[SimpleNamespace(fret=fret)], hands=hands), None
+
+    recorded = [choice(12, 1, 1, 5)]
+    calm, busy, high = choice(9, 1, 5, 5), choice(9, 1, 5, 1), choice(12, 1, 1, 1)
+
+    assert easier_than(recorded, [calm, busy, high]) == [calm]
+    assert easier_than([], [busy]) == [busy]
+
+
+def test_only_lines_without_a_hand_set_octave_can_move(tmp_path):
+    assert automatic_lines(tmp_path) == ["vocal", "instrumental"]
+
+    report = {"vocal": {"source": "automatic"}, "instrumental": {"source": "set by hand"}}
+    (tmp_path / "corrections.json").write_text(json.dumps(report), encoding="utf-8")
+
+    assert automatic_lines(tmp_path) == ["vocal"]
+
+
+def test_moves_are_described_in_one_line():
+    moves = [
+        {"line": "vocal", "start": 56.2, "end": 280, "octaves": -1},
+        {"line": "instrumental", "start": 1.6, "end": 31, "octaves": -1},
+        {"line": "instrumental", "start": 222, "end": 225, "octaves": -2},
+        {"line": "instrumental", "start": 283.8, "end": 304, "octaves": -1},
+    ]
+
+    assert describe_moves(moves) == (
+        "moved to stay within reach: whole vocal line one octave down at 0:56-4:40; "
+        "instrumental line one octave down at 0:01-0:31, 4:43-5:04; "
+        "instrumental line 2 octaves down at 3:42-3:45"
+    )
 
 
 @pytest.mark.parametrize(
@@ -258,6 +333,47 @@ def test_a_second_tab_from_an_earlier_run_is_named(
 
     assert "earlier run" not in first_run
     assert "closest is from an earlier run" in capsys.readouterr().out
+
+
+def test_a_climbing_line_is_moved_in_the_easiest_tab_only(
+    monkeypatch, capsys, one_thread, transcription, tmp_path
+):
+    for name in ("require_musescore", "require_ffmpeg", "render_tab_pdf", "render_audio"):
+        monkeypatch.setattr(f"fingerstyle_transcriber.arrange.{name}", lambda *_: None)
+    (transcription / "melody_instrumental.lab").write_text("3\t4\t82", encoding="utf-8")
+    options = ["--tuning", "standard", "--capo", "0", "--transpose", "0"]
+    command = ["arrange", str(transcription), str(tmp_path / "tab"), *options]
+    monkeypatch.setattr("sys.argv", command)
+
+    main()
+
+    def moved(folder):
+        return json.loads((folder / "numbers.json").read_text())[0]["moved_phrases"]
+
+    assert moved(tmp_path / "tab") == [
+        {"line": "instrumental", "start": 3.0, "end": 4.0, "notes": 1, "octaves": -1}
+    ]
+    assert moved(tmp_path / "tab/closest") == []
+    assert "instrumental line one octave down at 0:03-0:04" in capsys.readouterr().out
+
+
+def test_a_song_that_stays_unplayable_names_the_closest_attempt(
+    monkeypatch, capsys, one_thread, transcription, tmp_path
+):
+    for name in ("require_musescore", "require_ffmpeg"):
+        monkeypatch.setattr(f"fingerstyle_transcriber.arrange.{name}", lambda: None)
+    (transcription / "melody_vocal.lab").write_text("0.5\t1\t30\n1.5\t2\t64", encoding="utf-8")
+    (transcription / "melody_instrumental.lab").write_text("3\t4\t82", encoding="utf-8")
+    options = ["--tuning", "standard", "--capo", "0", "--transpose", "0"]
+    command = ["arrange", str(transcription), str(tmp_path / "tab"), *options]
+    monkeypatch.setattr("sys.argv", command)
+
+    with pytest.raises(SystemExit):
+        main()
+
+    error = capsys.readouterr().err
+    assert "no fingering at" in error
+    assert "with the high phrases already moved down" in error
 
 
 def test_hits_of_the_recording_can_be_turned_off(

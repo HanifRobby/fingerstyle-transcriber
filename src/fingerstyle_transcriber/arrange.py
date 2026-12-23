@@ -5,7 +5,7 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
 from functools import partial
-from itertools import chain, product
+from itertools import chain, pairwise, product
 from pathlib import Path
 
 import numpy as np
@@ -15,7 +15,6 @@ from music21 import pitch
 from fingerstyle_transcriber.arrangement import (
     BARS_PER_HIT,
     HIT,
-    MELODY,
     NO_CHORD,
     STEPS_PER_BEAT,
     ArrangerSettings,
@@ -30,9 +29,11 @@ from fingerstyle_transcriber.arrangement import (
     with_hits,
     without_empty_end,
 )
+from fingerstyle_transcriber.corrections import clock
 from fingerstyle_transcriber.fretboard import DROP_D_TUNING, STANDARD_TUNING, Guitar
 from fingerstyle_transcriber.lead_sheet import read_grid, read_melody, read_rows
 from fingerstyle_transcriber.notation import TUNING_NAMES, Key, Sheet, ascii_tab, expected_notes
+from fingerstyle_transcriber.octaves import LINES, VOCAL, lowerings, moved_phrases, until_narrowest
 from fingerstyle_transcriber.playability import bar_and_beat, find_violations, measure
 from fingerstyle_transcriber.tab_export import (
     VELOCITIES,
@@ -55,8 +56,6 @@ WRITTEN_OPTIONS = 5
 COMPARED_SHAPES = 3
 REASONABLE_EXTRA_COST = 0.25
 HIGH_FRET = 10
-CLEARLY_HIGHER_FRETS = 3
-LOWEST_OCTAVES = -2
 
 
 def read_song(folder, first_bar=1, last_bar=None):
@@ -228,6 +227,60 @@ def closest_to_recording(ranking):
     return None if closest is ranking[0] else closest
 
 
+def highest_fret(arrangement):
+    return max(note.fret for note in arrangement.notes)
+
+
+def count_shifts(arrangement):
+    hands = [grip.position for _, grip in arrangement.hands]
+    return sum(before != after for before, after in pairwise(hands))
+
+
+def climbs(ranking):
+    return highest_fret(ranking[0][0]) > HIGH_FRET
+
+
+def easier_than(recorded, ranking):
+    if not recorded:
+        return ranking
+    before = recorded[0][0]
+    return [
+        choice
+        for choice in ranking
+        if highest_fret(choice[0]) < highest_fret(before)
+        and count_shifts(choice[0]) <= count_shifts(before)
+    ]
+
+
+def lower_high_phrases(song, recorded, options, lines):
+    ranking = recorded
+    for songs in lowerings(song, lines):
+        if ranking and not climbs(ranking):
+            break
+
+        enough, best = HIGH_FRET, []
+        tried = [option for _, option in recorded[:WRITTEN_OPTIONS]]
+        if not recorded:
+            *songs, lowest = until_narrowest(songs)
+            best = easier_than(ranking, rank_options(lowest, options))
+            if not best:
+                continue
+            enough = max(enough, highest_fret(best[0][0]))
+            closest = closest_to_recording(best)
+            chosen = best[:WRITTEN_OPTIONS] + ([closest] if closest else [])
+            tried = list(dict.fromkeys(option for _, option in chosen))
+
+        for lowered in songs:
+            found = easier_than(ranking, rank_options(lowered, tried))
+            if found and highest_fret(found[0][0]) <= enough:
+                best = found
+                break
+            if found and (not best or highest_fret(found[0][0]) < highest_fret(best[0][0])):
+                best = found
+        ranking = best or ranking
+    return ranking
+
+
 def by_cost(ranking):
     return sorted(ranking, key=lambda pair: pair[0].cost)
 
@@ -267,34 +320,42 @@ def recorded_notes(arrangement, grid):
     ]
 
 
-def read_octaves(transcription):
+def automatic_lines(transcription):
     report = read_report(transcription)
-    return {
-        line: max((phrase["octaves"] for phrase in report[line]["phrases"]), default=0)
-        for line in ("vocal", "instrumental")
-        if line in report
-    }
+    return [
+        line for line in LINES if report.get(line, {}).get("source", "automatic") == "automatic"
+    ]
 
 
-def octave_hint(arrangement, octaves, highest=HIGH_FRET):
-    lines = {note.start: note.line for note in arrangement.song.melody}
-    frets = {}
-    for note in arrangement.notes:
-        if note.role == MELODY:
-            line = lines[note.start]
-            frets[line] = max(note.fret, frets.get(line, 0))
-    if len(frets) != 2:
-        return None
-    other, line = sorted(frets, key=frets.get)
-    is_clearly_higher = frets[line] - frets[other] >= CLEARLY_HIGHER_FRETS
-    if frets[line] < highest or not is_clearly_higher or octaves.get(line, 0) <= LOWEST_OCTAVES:
-        return None
+def list_moves(song, choice, grid):
+    arrangement, (_, _, transpose) = choice
+    first = song.recording_step
+    return [
+        {
+            "line": line,
+            "start": round(grid.seconds(phrase[0].start + first), 2),
+            "end": round(grid.seconds(phrase[-1].end + first), 2),
+            "notes": len(phrase),
+            "octaves": octaves,
+        }
+        for line, phrase, octaves in moved_phrases(song.transposed(transpose), arrangement.song)
+    ]
 
-    return (
-        f"only the {line} line goes up to fret {frets[line]}, the rest of the melody stays below "
-        f"fret {frets[other] + 1}; for an easier tab transcribe again with "
-        f"--score-only --{line}-octaves {octaves.get(line, 0) - 1} and arrange again"
-    )
+
+def describe_moves(moves):
+    if not moves:
+        return "no phrase was moved, every note is at the octave of the transcription"
+    parts = []
+    for line, octaves in dict.fromkeys((move["line"], move["octaves"]) for move in moves):
+        places = [
+            f"{clock(move['start'])}-{clock(move['end'])}"
+            for move in moves
+            if (move["line"], move["octaves"]) == (line, octaves)
+        ]
+        distance = "one octave" if octaves == -1 else f"{-octaves} octaves"
+        whole = "whole " if line == VOCAL else ""
+        parts.append(f"{whole}{line} line {distance} down at {', '.join(places)}")
+    return f"moved to stay within reach: {'; '.join(parts)}"
 
 
 def write_recording(choice, transcription, folder):
@@ -405,11 +466,19 @@ def run(args):
     options = list(product(tunings, capos, transpositions))
     if len(options) > 1:
         print(f"comparing {len(set(map(shape, options)))} hand shapes, please wait", flush=True)
-    ranking = rank_options(song, options)
+    recorded = rank_options(song, options)
+    if recorded:
+        print(f"{len({shape(option) for _, option in recorded})} hand shapes can be played")
+    lines = automatic_lines(args.transcription)
+    ranking = lower_high_phrases(song, recorded, options, lines)
     if not ranking:
-        raise ValueError(explain_failure(song, options))
+        *_, lowest = [song, *(until_narrowest(songs)[-1] for songs in lowerings(song, lines))]
+        reason = explain_failure(lowest, options)
+        if lowest is not song:
+            reason += "\nThis is the closest attempt, with the high phrases already moved down."
+        raise ValueError(reason)
 
-    print(f"{len({shape(option) for _, option in ranking})} hand shapes can be played")
+    grid = read_grid(args.transcription)
 
     def write_tab(choices, folder):
         arrangements = [(with_hits(without_empty_end(a)), option) for a, option in choices]
@@ -426,22 +495,28 @@ def run(args):
         export(arrangements[0][0], sheets[0], folder)
         write_recording(arrangements[0], args.transcription, folder)
         summaries = [
-            describe(*pair, sheet) for pair, sheet in zip(arrangements, sheets, strict=True)
+            describe(*pair, sheet) | {"moved_phrases": list_moves(song, pair, grid)}
+            for pair, sheet in zip(arrangements, sheets, strict=True)
         ]
         numbers = folder / "numbers.json"
         numbers.write_text(json.dumps(summaries, indent=2), encoding="utf-8")
         return summaries[0]
 
-    easiest, closest = ranking[0], closest_to_recording(ranking)
-    print(describe_tab("easiest", write_tab(ranking[:WRITTEN_OPTIONS], args.output)))
-    hint = octave_hint(easiest[0], read_octaves(args.transcription))
-    if hint:
-        print(hint)
+    closest = closest_to_recording(ranking)
+    if recorded and ranking is not recorded:
+        closest = closest_to_recording(recorded) or recorded[0]
+    easiest = write_tab(ranking[:WRITTEN_OPTIONS], args.output)
+    print(describe_tab("easiest", easiest))
+    if easiest["moved_phrases"]:
+        print(describe_moves(easiest["moved_phrases"]))
     print(args.output.resolve())
 
     folder = args.output / "closest"
     if closest:
-        print(describe_tab("closest to the recording", write_tab([closest], folder)))
+        summary = write_tab([closest], folder)
+        print(describe_tab("closest to the recording", summary))
+        if easiest["moved_phrases"]:
+            print(describe_moves(summary["moved_phrases"]))
         print(folder.resolve())
     elif len(options) > 1:
         print("no other hand shape is closer to the recording and still about as easy")
