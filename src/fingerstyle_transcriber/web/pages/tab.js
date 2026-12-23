@@ -49,15 +49,15 @@ let speed = 100;
 let activeSound = "both";
 let loop = null;
 let playing = false;
-let swappingSound = false;
+let swapCounter = 0;
+let activeSwap = 0;
 let drawnFirstIndex = -1;
 let drawnCols = 0;
 let drawnRows = 0;
 let visibleCards = new Map();
 let frameHandle = 0;
-
-const soundUrls = new Map();
-const soundPromises = new Map();
+let mapBar = null;
+let mapLoopKey = "";
 
 function noteX(bar, at) {
   return `${7.5 + (at / Math.max(1, bar.length)) * 90}%`;
@@ -301,6 +301,13 @@ function updateMap() {
   if (!mapState || !bars.length) {
     return;
   }
+  const loopKey = loop ? `${loop[0]}-${loop[1]}` : "";
+  if (mapBar === currentBar && mapLoopKey === loopKey) {
+    return;
+  }
+  mapBar = currentBar;
+  mapLoopKey = loopKey;
+
   const total = bars.length;
   const activeIndex = barIndexByNumber.get(currentBar) ?? 0;
   mapState.headRect.setAttribute("x", `${(activeIndex / total) * 100}%`);
@@ -377,59 +384,44 @@ function goToBar(number) {
   renderAll();
 }
 
-function waitMetadata(element) {
-  if (element.readyState >= 1) {
-    return Promise.resolve();
-  }
-  return new Promise((resolve) => {
-    element.addEventListener("loadedmetadata", resolve, { once: true });
-  });
-}
-
-function loadSoundBlob(key) {
-  if (!version.sounds?.[key]) {
-    return Promise.resolve(null);
-  }
-  if (!soundPromises.has(key)) {
-    soundPromises.set(
-      key,
-      fetch(version.sounds[key])
-        .then((response) => response.blob())
-        .then((blob) => {
-          const url = URL.createObjectURL(blob);
-          soundUrls.set(key, url);
-          return url;
-        }),
-    );
-  }
-  return soundPromises.get(key);
-}
-
 async function selectSound(key) {
   if (!version.sounds || key === activeSound) {
     return;
   }
+  const savedTime = activeSwap ? currentTime : audio.src ? audio.currentTime : currentTime;
+  currentTime = savedTime;
   activeSound = key;
   updateControls();
-  const savedTime = audio.src ? audio.currentTime : currentTime;
-  swappingSound = true;
+
+  const mySwap = ++swapCounter;
+  activeSwap = mySwap;
   try {
-    const url = await loadSoundBlob(key);
-    if (!url || activeSound !== key) {
+    const url = await loadSound(version.sounds[key]);
+    if (activeSwap !== mySwap || activeSound !== key) {
       return;
     }
+    if (!url) {
+      audio.pause();
+      playing = false;
+      updateControls();
+      showSoundLost(true);
+      return;
+    }
+    showSoundLost(false);
     audio.src = url;
     await waitMetadata(audio);
-    if (activeSound !== key) {
+    if (activeSwap !== mySwap || activeSound !== key) {
       return;
     }
     audio.playbackRate = speed / 100;
-    audio.currentTime = Math.min(savedTime, audio.duration || savedTime);
+    audio.currentTime = Math.min(currentTime, audio.duration || currentTime);
     if (playing) {
-      await audio.play();
+      await playAudio(audio);
     }
   } finally {
-    swappingSound = false;
+    if (activeSwap === mySwap) {
+      activeSwap = 0;
+    }
   }
 }
 
@@ -445,22 +437,40 @@ async function togglePlay() {
   }
   playing = true;
   updateControls();
-  const url = await loadSoundBlob(activeSound);
-  if (!url || !playing) {
+
+  const chosen = activeSound;
+  const url = await loadSound(version.sounds[chosen]);
+  if (!playing || activeSound !== chosen) {
     return;
   }
-  if (audio.src !== url) {
-    audio.src = url;
-    await waitMetadata(audio);
-  }
-  if (!playing) {
+  if (!url) {
+    playing = false;
+    updateControls();
+    showSoundLost(true);
     return;
   }
-  audio.playbackRate = speed / 100;
-  if (Math.abs(audio.currentTime - currentTime) > 0.05) {
-    audio.currentTime = Math.min(currentTime, audio.duration || currentTime);
+  showSoundLost(false);
+
+  const mySwap = ++swapCounter;
+  activeSwap = mySwap;
+  try {
+    if (audio.src !== url) {
+      audio.src = url;
+      await waitMetadata(audio);
+    }
+    if (!playing || activeSwap !== mySwap || activeSound !== chosen) {
+      return;
+    }
+    audio.playbackRate = speed / 100;
+    if (Math.abs(audio.currentTime - currentTime) > 0.05) {
+      audio.currentTime = Math.min(currentTime, audio.duration || currentTime);
+    }
+    await playAudio(audio);
+  } finally {
+    if (activeSwap === mySwap) {
+      activeSwap = 0;
+    }
   }
-  await audio.play();
 }
 
 function stepLoop() {
@@ -468,7 +478,7 @@ function stepLoop() {
     frameHandle = 0;
     return;
   }
-  if (!swappingSound) {
+  if (!activeSwap) {
     let time = audio.currentTime;
     if (loop) {
       const startBar = barByNumber(loop[0]);
@@ -548,14 +558,21 @@ function setupPlayer() {
   controlsEl.hidden = false;
   noSoundEl.hidden = true;
 
-  loadSoundBlob("both").then((url) => {
+  loadSound(version.sounds.both).then((url) => {
     if (url && !audio.src && activeSound === "both") {
       audio.src = url;
       audio.playbackRate = speed / 100;
     }
   });
-  loadSoundBlob("recording");
-  loadSoundBlob("guitar");
+  loadSound(version.sounds.recording);
+  loadSound(version.sounds.guitar);
+
+  playerEl.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (button && event.detail > 0) {
+      button.blur();
+    }
+  });
 
   playButton.addEventListener("click", togglePlay);
   document.getElementById("slower").addEventListener("click", () => {
@@ -598,7 +615,7 @@ function setupPlayer() {
   });
 
   audio.addEventListener("pause", () => {
-    if (swappingSound) {
+    if (activeSwap) {
       return;
     }
     playing = false;
@@ -613,7 +630,7 @@ function setupPlayer() {
     if (loop) {
       const startBar = barByNumber(loop[0]);
       audio.currentTime = Math.max(0, startBar.start);
-      audio.play();
+      playAudio(audio);
       return;
     }
     playing = false;
@@ -627,7 +644,7 @@ function handleKey(event) {
   }
   const focused = document.activeElement;
   if (event.code === "Space") {
-    if (!version.sounds || focused?.matches("button, input, select, textarea, a, [contenteditable]")) {
+    if (!version.sounds || focused?.matches("button, input, select, textarea, [contenteditable]")) {
       return;
     }
     event.preventDefault();
@@ -655,11 +672,6 @@ saveMenu.addEventListener("toggle", (event) => {
 });
 
 addEventListener("keydown", handleKey);
-addEventListener("pagehide", () => {
-  for (const url of soundUrls.values()) {
-    URL.revokeObjectURL(url);
-  }
-});
 
 new ResizeObserver(() => {
   if (bars.length) {

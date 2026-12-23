@@ -1,5 +1,8 @@
 const svgNs = "http://www.w3.org/2000/svg";
 const fretMarks = [3, 7, 12, 15, 19];
+const soundUrls = new Map();
+const soundPromises = new Map();
+const mapObservers = new WeakMap();
 
 function svgEl(tag, attrs = {}, text) {
   const node = document.createElementNS(svgNs, tag);
@@ -24,6 +27,7 @@ function clock(seconds) {
 }
 
 function fillSongHeader(song, active) {
+  document.title = `${song.title}, ${active}`;
   document.getElementById("song-title").textContent = song.title;
   const artist = document.getElementById("song-artist");
   artist.textContent = song.artist;
@@ -46,8 +50,75 @@ function showSongNotice(element, before, linkText) {
   element.hidden = false;
 }
 
+function showSoundLost(isLost) {
+  const lost = document.getElementById("lost");
+  if (!lost) {
+    return;
+  }
+  if (isLost) {
+    lost.textContent = "The sound could not be loaded. Is the app still running?";
+    lost.hidden = false;
+  } else {
+    lost.hidden = true;
+  }
+}
+
+function waitMetadata(element) {
+  if (element.readyState >= 1) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    element.addEventListener("loadedmetadata", resolve, { once: true });
+  });
+}
+
+function loadSound(url) {
+  if (!url) {
+    return Promise.resolve(null);
+  }
+  if (!soundPromises.has(url)) {
+    const request = fetch(url)
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(response.statusText);
+        }
+        return response.blob();
+      })
+      .then((blob) => {
+        const objectUrl = URL.createObjectURL(blob);
+        soundUrls.set(url, objectUrl);
+        return objectUrl;
+      })
+      .catch(() => {
+        soundPromises.delete(url);
+        return null;
+      });
+    soundPromises.set(url, request);
+  }
+  return soundPromises.get(url);
+}
+
+async function playAudio(element) {
+  try {
+    await element.play();
+    return true;
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      return false;
+    }
+    return false;
+  }
+}
+
+addEventListener("pagehide", () => {
+  for (const url of soundUrls.values()) {
+    URL.revokeObjectURL(url);
+  }
+});
+
 function beatPoints(bar) {
-  const beats = bar.beats?.[0]?.at === 0 ? bar.beats : [{ at: 0, time: bar.start }, ...(bar.beats ?? [])];
+  const beats =
+    bar.beats?.[0]?.at === 0 ? bar.beats : [{ at: 0, time: bar.start }, ...(bar.beats ?? [])];
   return [...beats, { at: bar.length, time: bar.end }];
 }
 
@@ -91,13 +162,13 @@ function fretY(fret, maxFret, height) {
   return height - 7 - (fret * (height - 14)) / Math.max(1, maxFret);
 }
 
-function drawFretAxis(svg, maxFret, mapHeight, width) {
+function drawFretAxis(svg, maxFret, mapHeight, width, top = 0) {
   const marks = fretMarks.filter((fret) => fret <= maxFret).map((fret) =>
     svgEl(
       "text",
       {
         x: width,
-        y: fretY(fret, maxFret, mapHeight) + 4,
+        y: top + fretY(fret, maxFret, mapHeight) + 4,
         "text-anchor": "end",
         "font-size": 12,
         fill: "var(--soft)",
@@ -126,48 +197,67 @@ function sectionRanges(bars) {
   });
 }
 
+function fitSectionLabels(svg, items) {
+  if (!svg.clientWidth) {
+    return;
+  }
+  for (const { rect, label, dx } of items) {
+    label.removeAttribute("hidden");
+    if (getComputedStyle(label).display === "none") {
+      continue;
+    }
+    const available = rect.getBoundingClientRect().width;
+    const needed = label.getComputedTextLength() + dx + 4;
+    label.toggleAttribute("hidden", needed > available);
+  }
+}
+
 function drawNeckMap(svg, bars, maxFret, height, options = {}) {
+  const top = options.top ?? 0;
+  const labelDx = options.labelDx ?? 8;
   const total = bars.length;
   const children = [];
+  const sectionItems = [];
+
   for (const section of sectionRanges(bars)) {
     const group = svgEl("g");
-    group.append(
-      svgEl("rect", {
+    const rect = svgEl("rect", {
+      x: section.x,
+      y: top,
+      width: section.w,
+      height,
+      rx: options.sectionRx ?? 9,
+      fill: "var(--pale)",
+    });
+    const label = svgEl(
+      "text",
+      {
+        class: "wide",
         x: section.x,
-        y: 0,
-        width: section.w,
-        height,
-        rx: options.sectionRx ?? 9,
-        fill: "var(--pale)",
-      }),
-      svgEl(
-        "text",
-        {
-          class: "wide",
-          x: section.x,
-          dx: options.labelDx ?? 8,
-          y: options.labelY ?? height + 15,
-          "font-size": 12,
-          "font-weight": 500,
-          fill: "var(--soft)",
-        },
-        section.name,
-      ),
+        dx: labelDx,
+        y: options.labelY ?? top + height + 15,
+        "font-size": 12,
+        "font-weight": 500,
+        fill: "var(--soft)",
+      },
+      section.name,
     );
+    group.append(rect, label);
+    sectionItems.push({ rect, label, dx: labelDx });
     children.push(group);
   }
 
   let loopRect = null;
   let headRect = null;
   if (options.interactive) {
-    loopRect = svgEl("rect", { x: "0%", y: 0, width: "0%", height, rx: 9, fill: "var(--nowpale)" });
-    headRect = svgEl("rect", { x: "0%", y: 0, width: "0%", height, rx: 6, fill: "var(--now)" });
+    loopRect = svgEl("rect", { x: "0%", y: top, width: "0%", height, rx: 9, fill: "var(--nowpale)" });
+    headRect = svgEl("rect", { x: "0%", y: top, width: "0%", height, rx: 6, fill: "var(--now)" });
     children.push(loopRect, headRect);
   } else if (options.spotIndex >= 0 && total > 0) {
     children.push(
       svgEl("rect", {
         x: `${(options.spotIndex / total) * 100}%`,
-        y: 0,
+        y: top,
         width: `${(100 / total) * 0.8}%`,
         height,
         rx: 6,
@@ -178,7 +268,7 @@ function drawNeckMap(svg, bars, maxFret, height, options = {}) {
 
   if (options.dottedLines) {
     for (const fret of fretMarks.filter((item) => item <= maxFret)) {
-      const y = fretY(fret, maxFret, height);
+      const y = top + fretY(fret, maxFret, height);
       children.push(
         svgEl("line", {
           x1: 0,
@@ -199,8 +289,8 @@ function drawNeckMap(svg, bars, maxFret, height, options = {}) {
     if (bar.lowest_fret == null || bar.highest_fret == null) {
       return;
     }
-    const yTop = fretY(bar.highest_fret, maxFret, height);
-    const yBottom = fretY(bar.lowest_fret, maxFret, height);
+    const yTop = top + fretY(bar.highest_fret, maxFret, height);
+    const yBottom = top + fretY(bar.lowest_fret, maxFret, height);
     const rect = svgEl("rect", {
       x: `${(index / total) * 100}%`,
       y: yTop - 3.5,
@@ -217,7 +307,7 @@ function drawNeckMap(svg, bars, maxFret, height, options = {}) {
     const placeMiddle = total <= 2;
     const placeRight = !placeMiddle && options.spotIndex / total < 0.5;
     let x = `${(options.spotIndex / total) * 100}%`;
-    let dx = "-10";
+    let dx = "-6";
     let anchor = "end";
     if (placeMiddle) {
       x = "50%";
@@ -225,7 +315,7 @@ function drawNeckMap(svg, bars, maxFret, height, options = {}) {
       anchor = "middle";
     } else if (placeRight) {
       x = `${((options.spotIndex + 1) / total) * 100}%`;
-      dx = "10";
+      dx = "6";
       anchor = "start";
     }
     children.push(
@@ -234,7 +324,7 @@ function drawNeckMap(svg, bars, maxFret, height, options = {}) {
         {
           x,
           dx,
-          y: 24,
+          y: 16,
           "text-anchor": anchor,
           "font-size": 14,
           "font-weight": 700,
@@ -246,5 +336,12 @@ function drawNeckMap(svg, bars, maxFret, height, options = {}) {
   }
 
   svg.replaceChildren(...children);
+  mapObservers.get(svg)?.disconnect();
+  const observer = new ResizeObserver(() => fitSectionLabels(svg, sectionItems));
+  observer.observe(svg);
+  mapObservers.set(svg, observer);
+  fitSectionLabels(svg, sectionItems);
+  document.fonts?.ready?.then(() => fitSectionLabels(svg, sectionItems));
+
   return { loopRect, headRect, blocks };
 }

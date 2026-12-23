@@ -3,37 +3,10 @@ const listEl = document.getElementById("versions-list");
 const emptyEl = document.getElementById("empty-state");
 const audio = document.getElementById("audio");
 
-const soundUrls = new Map();
-const soundPromises = new Map();
 let activeButton = null;
 let activeLabel = "";
 let stopAt = 0;
 let frameHandle = 0;
-
-function loadSound(url) {
-  if (!soundPromises.has(url)) {
-    soundPromises.set(
-      url,
-      fetch(url)
-        .then((response) => response.blob())
-        .then((blob) => {
-          const objectUrl = URL.createObjectURL(blob);
-          soundUrls.set(url, objectUrl);
-          return objectUrl;
-        }),
-    );
-  }
-  return soundPromises.get(url);
-}
-
-function waitMetadata(element) {
-  if (element.readyState >= 1) {
-    return Promise.resolve();
-  }
-  return new Promise((resolve) => {
-    element.addEventListener("loadedmetadata", resolve, { once: true });
-  });
-}
 
 function stopPreview() {
   if (frameHandle) {
@@ -77,6 +50,12 @@ async function togglePreview(button, label, soundUrl, startAt, endAt) {
   if (activeButton !== button) {
     return;
   }
+  if (!objectUrl) {
+    stopPreview();
+    showSoundLost(true);
+    return;
+  }
+  showSoundLost(false);
   if (audio.src !== objectUrl) {
     audio.src = objectUrl;
     await waitMetadata(audio);
@@ -85,7 +64,11 @@ async function togglePreview(button, label, soundUrl, startAt, endAt) {
     return;
   }
   audio.currentTime = Math.min(startAt, audio.duration || startAt);
-  await audio.play();
+  const started = await playAudio(audio);
+  if (activeButton === button && !started) {
+    stopPreview();
+    return;
+  }
   if (activeButton === button && !frameHandle) {
     frameHandle = requestAnimationFrame(watchPreview);
   }
@@ -103,14 +86,14 @@ function findPeakBar(version) {
   return { peakIndex, peakBar: version.bars[peakIndex] ?? null };
 }
 
-function buildCard(song, version, index, sharedMaxFret) {
+function buildCard(song, version, index, sharedMaxFret, showSuggested) {
   const card = fromTemplate("version-card");
   card.ariaLabel = version.line;
   card.querySelector("h2").textContent = version.line;
   card.querySelector(".distance").textContent = version.distance;
   card.querySelector(".fret").textContent = String(version.highest_fret);
   card.querySelector(".moves").textContent = String(version.hand_moves);
-  card.querySelector(".suggested").hidden = !(index === 0 && song.versions.length === 2);
+  card.querySelector(".suggested").hidden = !(index === 0 && showSuggested);
 
   const openLink = card.querySelector(".open-tab");
   openLink.href =
@@ -137,7 +120,7 @@ function buildCard(song, version, index, sharedMaxFret) {
     );
   }
 
-  drawFretAxis(card.querySelector(".fret-axis"), sharedMaxFret, 252, 18);
+  drawFretAxis(card.querySelector(".fret-axis"), sharedMaxFret, 252, 18, 24);
   const mapSvg = card.querySelector(".neck-map");
   mapSvg.setAttribute(
     "aria-label",
@@ -146,9 +129,10 @@ function buildCard(song, version, index, sharedMaxFret) {
       : version.line,
   );
   drawNeckMap(mapSvg, version.bars, sharedMaxFret, 252, {
+    top: 24,
     sectionRx: 14,
     labelDx: 10,
-    labelY: 269,
+    labelY: 293,
     dottedLines: true,
     spotIndex: peakBar ? peakIndex : -1,
     spotLabel: `Up to fret ${version.highest_fret}`,
@@ -158,12 +142,7 @@ function buildCard(song, version, index, sharedMaxFret) {
 }
 
 audio.addEventListener("ended", stopPreview);
-addEventListener("pagehide", () => {
-  stopPreview();
-  for (const url of soundUrls.values()) {
-    URL.revokeObjectURL(url);
-  }
-});
+addEventListener("pagehide", stopPreview);
 
 async function showVersions() {
   const answer = await fetch(`/api/songs/${songId}`);
@@ -191,9 +170,15 @@ async function showVersions() {
     summary.textContent = "Both keep every melody note.";
   }
 
+  const first = song.versions[0];
+  const second = song.versions[1];
+  const showSuggested =
+    song.versions.length === 2 &&
+    !(first.highest_fret > second.highest_fret && first.hand_moves > second.hand_moves);
+
   const sharedMaxFret = Math.max(1, ...song.versions.map((item) => item.highest_fret));
   const cards = song.versions.map((version, index) =>
-    buildCard(song, version, index, sharedMaxFret),
+    buildCard(song, version, index, sharedMaxFret, showSuggested),
   );
   listEl.replaceChildren(...cards);
   document.getElementById("versions-intro").hidden = false;
