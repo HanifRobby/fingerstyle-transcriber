@@ -35,7 +35,7 @@ def make_tab(tell, folder, source, title, artist):
     except NoArrangementError as error:
         raise SetupError(
             "The program found no way to play this song on one guitar. The melody is too high, "
-            "too wide or too fast."
+            "too low, too wide or too fast."
         ) from error
 
     tell("step", 2)
