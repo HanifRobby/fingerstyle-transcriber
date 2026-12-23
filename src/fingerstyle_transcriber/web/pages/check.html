@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Check - Fingerstyle Transcriber</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/style.css">
+    <script src="/page.js"></script>
+    <script src="/check.js" defer></script>
+  </head>
+  <body class="check-page">
+    <header>
+      <div class="side">
+        <a class="button back" href="/songs">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3L5 8l5 5"></path></svg>
+          Songs
+        </a>
+        <strong id="song-title">Check</strong>
+        <span class="note" id="song-artist" hidden></span>
+      </div>
+      <nav id="song-nav" aria-label="Song">
+        <a id="nav-check" aria-current="page">Check</a>
+        <a id="nav-versions">Versions</a>
+        <a id="nav-tab">Tab</a>
+      </nav>
+      <div class="side end">
+        <button type="button" class="button round" id="theme">
+          <svg class="moon" aria-hidden="true" width="17" height="17" viewBox="0 0 18 18"><path d="M15 11.2A6.6 6.6 0 0 1 6.8 3a6.6 6.6 0 1 0 8.2 8.2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path></svg>
+          <svg class="sun" aria-hidden="true" width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="9" r="3.2"></circle><path d="M9 1.5v1.2M9 15.3v1.2M1.5 9h1.2M15.3 9h1.2M3.7 3.7l.8.8M13.5 13.5l.8.8M3.7 14.3l.8-.8M13.5 4.5l.8-.8"></path></svg>
+        </button>
+      </div>
+    </header>
+    <p class="alert" id="lost" role="alert" hidden></p>
+    <p class="hidden-text" id="news" role="status"></p>
+    <main>
+      <p class="soft" id="line"></p>
+    </main>
+  </body>
+</html>

@@ -1,24 +1,6 @@
 import json
 
-import pytest
 from arrange_help import write_irregular_song
-
-from fingerstyle_transcriber.arrange import main
-from fingerstyle_transcriber.tab_data import TAB_DATA
-
-
-@pytest.fixture
-def arranged(monkeypatch, one_thread, tmp_path):
-    for name in ("require_musescore", "require_ffmpeg", "render_tab_pdf", "render_audio"):
-        monkeypatch.setattr(f"fingerstyle_transcriber.arrange.{name}", lambda *_: None)
-
-    def run(source, *more):
-        options = ["--tuning", "standard", "--capo", "0", "--transpose", "0", *more]
-        monkeypatch.setattr("sys.argv", ["arrange", str(source), str(tmp_path / "tab"), *options])
-        main()
-        return json.loads((tmp_path / "tab" / TAB_DATA).read_text(encoding="utf-8"))
-
-    return run
 
 
 def seconds_of(bar, note):

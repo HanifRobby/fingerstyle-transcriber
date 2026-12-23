@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from fingerstyle_transcriber.choices import CHOICES, NO_CHOICES
 from fingerstyle_transcriber.tab_data import TAB_DATA
 from fingerstyle_transcriber.tools import clock
 from fingerstyle_transcriber.web.songs import SOURCE, read_json
@@ -28,6 +29,17 @@ def read_about(songs, folder):
     return songs.about(folder) or from_terminal
 
 
+def has_check_page(folder):
+    needed = ("corrections.json", "model/notation/song_beats.txt")
+    return all((folder / name).is_file() for name in needed)
+
+
+def has_changed_since_tab(folder):
+    tab = folder / "tab"
+    now, then = (read_facts(place / CHOICES, dict) or NO_CHOICES for place in (folder, tab))
+    return now != then or not (tab / TAB_DATA).is_file()
+
+
 def describe_song(song, folder, about):
     pdf = next((name for name, path in PDF_FILES.items() if (folder / path).is_file()), None)
     line, more = about["problem"] or describe_results(folder)
@@ -42,7 +54,9 @@ def describe_song(song, folder, about):
         "problem": about["problem"],
         "pdf": pdf,
         "has_tab_page": has_tab_page,
-        "can_make_tab": (folder / SOURCE).is_file() and not is_complete,
+        "has_check_page": has_check_page(folder),
+        "can_make_tab": (folder / SOURCE).is_file()
+        and (not is_complete or has_changed_since_tab(folder)),
     }
 
 

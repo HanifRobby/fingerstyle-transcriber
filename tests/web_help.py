@@ -1,3 +1,4 @@
+import http.client
 import json
 import time
 import wave
@@ -72,3 +73,19 @@ def wait_for(condition, seconds=20):
             return found
         time.sleep(0.05)
     raise AssertionError("it did not happen in time")
+
+
+def ask(web, method, path, body=None, **headers):
+    here = f"127.0.0.1:{web.server_port}"
+    headers = {"Host": here, "Origin": f"http://{here}"} | headers
+    connection = http.client.HTTPConnection("127.0.0.1", web.server_port, timeout=10)
+    try:
+        connection.request(method, path, body, {k: v for k, v in headers.items() if v})
+        answer = connection.getresponse()
+        return answer, answer.read()
+    finally:
+        connection.close()
+
+
+def read_songs(web):
+    return json.loads(ask(web, "GET", "/api/songs")[1])

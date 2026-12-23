@@ -27,16 +27,12 @@ def describe_bars(arrangement, sheet, grid):
     song = arrangement.song
     sections = dict(sheet.sections)
     names = sorted(chord_names(song, sheet).items())
-    beats = [round(offset * STEPS_PER_BEAT) - song.recording_step for offset in grid.beat_offsets]
     written = [
         (start, end, note)
         for is_melody in (True, False)
         for start, end, group in voice_notes(arrangement, is_melody)
         for note in group
     ]
-
-    def seconds(step):
-        return round(grid.seconds(step + song.recording_step), 3)
 
     bars = []
     for left, right in pairwise(bar_lines(song)):
@@ -45,17 +41,18 @@ def describe_bars(arrangement, sheet, grid):
             key=lambda note: (note["at"], note["string"]),
         )
         frets = [note["fret"] for note in notes if note["fret"]]
-        times = [left, *(beat for beat in beats if left < beat < right)]
         count, unit = song.meter(left)
+        frame = frame_bar(
+            grid,
+            song.first_bar + song.bar_index(left),
+            left + song.recording_step,
+            right + song.recording_step,
+            f"{count}/{unit}",
+            sections.get(left),
+        )
         bars.append(
-            {
-                "number": song.first_bar + song.bar_index(left),
-                "start": seconds(left),
-                "end": seconds(right),
-                "length": right - left,
-                "meter": f"{count}/{unit}",
-                "beats": [{"at": step - left, "time": seconds(step)} for step in times],
-                "section": sections.get(left),
+            frame
+            | {
                 "chords": describe_chords(names, left, right),
                 "lowest_fret": min(frets, default=None),
                 "highest_fret": max(frets, default=None),
@@ -63,6 +60,20 @@ def describe_bars(arrangement, sheet, grid):
             }
         )
     return bars
+
+
+def frame_bar(grid, number, left, right, meter, section):
+    beats = [round(offset * STEPS_PER_BEAT) for offset in grid.beat_offsets]
+    times = [left, *(beat for beat in beats if left < beat < right)]
+    return {
+        "number": number,
+        "start": round(grid.seconds(left), 3),
+        "end": round(grid.seconds(right), 3),
+        "length": right - left,
+        "meter": meter,
+        "beats": [{"at": step - left, "time": round(grid.seconds(step), 3)} for step in times],
+        "section": section,
+    }
 
 
 def is_inside(note, left, right):

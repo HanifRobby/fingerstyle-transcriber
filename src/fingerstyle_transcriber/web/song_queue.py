@@ -5,6 +5,7 @@ from datetime import datetime
 from threading import Event, RLock, Thread
 
 from fingerstyle_transcriber.web import computer, media
+from fingerstyle_transcriber.web.check_page import save_check
 from fingerstyle_transcriber.web.child import Child
 from fingerstyle_transcriber.web.lead_sheet_work import STEPS as LEAD_SHEET_STEPS
 from fingerstyle_transcriber.web.lead_sheet_work import make_lead_sheet
@@ -30,6 +31,11 @@ NO_SOUND = (
 )
 LOOKING = ("Looking at the file", "This takes a moment.")
 STOPPED = ("Stopped", "You stopped this song before it was finished.")
+
+
+TAB_IN_WORK = (
+    "The tab of this song is being made. Wait until it is done, or stop it on the Songs page."
+)
 
 
 class QueueError(Exception):
@@ -185,6 +191,14 @@ class SongQueue:
                 raise QueueError("The tab of this song cannot be made here.")
             added = datetime.now().isoformat()
             self.songs.update(folder, state=TAB_WAITING, problem=None, added=added)
+
+    def save_check(self, song, sent):
+        with self.lock:
+            folder = self.songs.folders().get(song)
+            about = folder and self.songs.about(folder)
+            if about and about["state"] == TAB_WAITING:
+                raise QueueError(TAB_IN_WORK)
+            return save_check(self.songs, song, sent)
 
     def find(self, song):
         found = self.songs.unfinished().get(song)

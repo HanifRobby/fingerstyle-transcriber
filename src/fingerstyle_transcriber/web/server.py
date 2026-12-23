@@ -4,6 +4,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from fingerstyle_transcriber.choices import ChoiceError
+from fingerstyle_transcriber.chord_names import ChordNameError
+from fingerstyle_transcriber.tools import SetupError
+from fingerstyle_transcriber.web.check_page import describe_check, find_recording
 from fingerstyle_transcriber.web.download import Download
 from fingerstyle_transcriber.web.parts import describe_computer
 from fingerstyle_transcriber.web.results import PDF_FILES, finished_songs
@@ -12,13 +16,14 @@ from fingerstyle_transcriber.web.song_queue import QueueError, SongQueue
 from fingerstyle_transcriber.web.songs import Songs, UploadError
 
 ADDRESS = "127.0.0.1"
+SONG_PAGES = ("check", "tab", "versions")
 PAGES = Path(__file__).with_name("pages")
 PAGE_FILES = {
     "/songs": ("songs.html", "text/html; charset=utf-8"),
     "/computer": ("computer.html", "text/html; charset=utf-8"),
     **{
         f"/{name}.js": (f"{name}.js", "text/javascript")
-        for name in ("page", "songs", "computer", "song", "tab", "versions")
+        for name in ("page", "songs", "computer", "song", "tab", "versions", "check")
     },
     "/style.css": ("style.css", "text/css"),
 }
@@ -35,6 +40,11 @@ SAFETY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
 }
+
+
+LARGEST_CHOICES = 1 << 20
+CHANGES_LOST = "The changes could not be read. Load the page again."
+NO_SOUND = "The sound of this song could not be read. See This computer for FFmpeg."
 
 
 class WebServer(ThreadingHTTPServer):
@@ -77,7 +87,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             address = urlsplit(self.path)
             action(address.path, parse_qs(address.query))
-        except (UploadError, QueueError) as error:
+        except (UploadError, QueueError, ChoiceError, ChordNameError) as error:
             self.send_json({"error": str(error)}, HTTPStatus.CONFLICT)
         except ConnectionError:
             self.close_connection = True
@@ -106,7 +116,11 @@ class Handler(BaseHTTPRequestHandler):
         match parts:
             case ["api", "songs", song] if page := describe_song_page(songs, song):
                 self.send_json(page)
-            case ["song", song, kind] if kind in ("tab", "versions") and song in songs.folders():
+            case ["api", "songs", song, "check"] if page := describe_check(songs, song):
+                self.send_json(page)
+            case ["song", song, "recording.mp3"]:
+                self.send_recording(song)
+            case ["song", song, kind] if kind in SONG_PAGES and song in songs.folders():
                 self.send_content((PAGES / f"{kind}.html").read_bytes(), "text/html; charset=utf-8")
             case ["pdf", song, name] if file := self.find_pdf(song, name):
                 self.send_content(file.read_bytes(), "application/pdf")
@@ -115,6 +129,17 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_content(file.read_bytes(), kind, headers=headers)
             case _:
                 self.send_missing()
+
+    def send_recording(self, song):
+        try:
+            recording = find_recording(self.server.songs, song)
+        except SetupError:
+            self.send_json({"error": NO_SOUND}, HTTPStatus.CONFLICT)
+            return
+        if recording is None:
+            self.send_missing()
+            return
+        self.send_content(recording.read_bytes(), "audio/mpeg")
 
     def find_pdf(self, song, name):
         folder = self.server.songs.folders().get(song)
@@ -137,6 +162,9 @@ class Handler(BaseHTTPRequestHandler):
             download.start()
         elif path == "/api/download/pause":
             download.pause()
+        elif path.startswith("/api/songs/") and len(parts) == 3 and parts[2] == "check":
+            self.save_check(parts[1])
+            return
         elif path.startswith("/api/songs/") and len(parts) == 3 and parts[2] in actions:
             actions[parts[2]](parts[1])
         else:
@@ -144,11 +172,29 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_json({})
 
-    def add_song(self, name):
+    def read_length(self):
         length = self.headers.get("Content-Length", "")
-        if not (length.isascii() and length.isdigit()):
+        return int(length) if length.isascii() and length.isdigit() else None
+
+    def add_song(self, name):
+        length = self.read_length()
+        if length is None:
             raise UploadError("The size of the file is unknown.")
-        self.server.songs.add(name, self.rfile, int(length))
+        self.server.songs.add(name, self.rfile, length)
+
+    def save_check(self, song):
+        length = self.read_length()
+        if length is None or length > LARGEST_CHOICES:
+            raise ChoiceError(CHANGES_LOST)
+        try:
+            sent = json.loads(self.rfile.read(length))
+        except (ValueError, RecursionError) as error:
+            raise ChoiceError(CHANGES_LOST) from error
+        page = self.server.queue.save_check(song, sent)
+        if page is None:
+            self.send_missing()
+            return
+        self.send_json(page)
 
     def send_missing(self):
         self.send_json({"error": "There is nothing here."}, HTTPStatus.NOT_FOUND)

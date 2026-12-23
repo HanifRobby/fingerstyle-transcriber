@@ -1,57 +1,15 @@
-import http.client
 import json
 import socket
 import subprocess
 import sys
-from threading import Thread
 
 import pytest
-from web_help import add_tab_page, make_old_song, wait_for, write_wave
+from web_help import add_tab_page, ask, read_songs, wait_for, write_wave
 
-from fingerstyle_transcriber import model_files
-from fingerstyle_transcriber.web import computer, server, song_queue
-from fingerstyle_transcriber.web.computer import Card
+from fingerstyle_transcriber.web import computer, server
 from fingerstyle_transcriber.web.server import WebServer
 
 HOSTILE_TITLE = "<img src=x onerror=alert(1)>"
-
-
-def finish(tell, folder, source, title):
-    (folder / "notation").mkdir()
-    (folder / "notation/song_beats.txt").write_text(title)
-
-
-@pytest.fixture
-def web(monkeypatch, tmp_path):
-    monkeypatch.setattr(song_queue, "TICK_SECONDS", 0.02)
-    monkeypatch.setattr(song_queue, "CHECK_SECONDS", 0)
-    monkeypatch.setattr(song_queue, "make_lead_sheet", finish)
-    monkeypatch.setattr(computer, "read_card", lambda: Card("RTX 3070 Ti", 8192, 6300))
-    monkeypatch.setattr(computer, "has_musescore", lambda: True)
-    monkeypatch.setattr(model_files, "missing_files", list)
-    make_old_song(tmp_path / "output", "older")
-    (tmp_path / "secret.pdf").write_text("secret")
-    web = WebServer(0, tmp_path / "output")
-    Thread(target=web.serve_forever, args=(0.02,), daemon=True).start()
-    yield web
-    web.shutdown()
-    web.close()
-
-
-def ask(web, method, path, body=None, **headers):
-    here = f"127.0.0.1:{web.server_port}"
-    headers = {"Host": here, "Origin": f"http://{here}"} | headers
-    connection = http.client.HTTPConnection("127.0.0.1", web.server_port, timeout=10)
-    try:
-        connection.request(method, path, body, {k: v for k, v in headers.items() if v})
-        answer = connection.getresponse()
-        return answer, answer.read()
-    finally:
-        connection.close()
-
-
-def read_songs(web):
-    return json.loads(ask(web, "GET", "/api/songs")[1])
 
 
 def test_only_this_computer_can_connect(web):
@@ -67,6 +25,10 @@ def test_a_request_for_another_host_is_refused(web, host):
         ("GET", f"/api/songs/{song}"),
         ("GET", f"/song/{song}/tab"),
         ("GET", f"/song/{song}/versions"),
+        ("GET", f"/song/{song}/check"),
+        ("GET", f"/song/{song}/recording.mp3"),
+        ("GET", f"/api/songs/{song}/check"),
+        ("POST", f"/api/songs/{song}/check"),
         ("GET", f"/files/{song}/easiest/both.mp3"),
         ("POST", f"/api/songs/{song}/tab"),
         ("POST", "/api/download/start"),
@@ -120,6 +82,13 @@ def test_an_added_song_goes_through_the_queue(web, tmp_path):
         "/api/songs/{song}/tab",
         "/song/older/tab",
         "/song/older/versions",
+        "/song/older/check",
+        "/song/older/recording.mp3",
+        "/song/{song}/recording.mp3",
+        "/song/{song}/source",
+        "/song/{song}/choices.json",
+        "/api/songs/{song}/check",
+        "/api/songs/{song}/check/x",
         "/song/{song}",
         "/song/{song}/tab/x",
         "/song/{song}/versions/x",
