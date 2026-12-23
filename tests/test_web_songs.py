@@ -8,7 +8,7 @@ from web_help import make_old_song, write_mute_video, write_tagged_song, write_w
 
 from fingerstyle_transcriber.web import songs as songs_module
 from fingerstyle_transcriber.web.media import read_media
-from fingerstyle_transcriber.web.results import finished_songs
+from fingerstyle_transcriber.web.results import describe_distance, finished_songs
 from fingerstyle_transcriber.web.songs import SOURCE, Songs, UploadError
 
 HOSTILE_NAMES = (
@@ -127,6 +127,22 @@ def test_songs_from_the_terminal_are_listed(tmp_path):
         "low": ("G shapes, drop D, no capo", "Same pitch as the recording", "tab"),
     }
     assert rows["plain"]["note"] == "2:51"
+
+
+@pytest.mark.parametrize(
+    ("transpose", "text"),
+    [
+        (11, "1 semitone below the recording, one octave up"),
+        (12, "Same notes as the recording, one octave up"),
+        (-7, "5 semitones above the recording, one octave down"),
+        (6, "6 semitones above the recording"),
+        (-6, "6 semitones below the recording"),
+        (0, "Same pitch as the recording"),
+        (-1, "1 semitone below the recording"),
+    ],
+)
+def test_the_distance_is_told_from_the_nearest_octave(transpose, text):
+    assert describe_distance(transpose) == text
 
 
 @pytest.mark.parametrize("content", ["", "[]", "{", '{"state": "done"}', '[{"shapes": 3}]'])

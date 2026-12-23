@@ -16,6 +16,11 @@ def clock(seconds):
     return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
 
 
+def nearest_octave(transpose):
+    octaves = round(transpose / 12)
+    return transpose - 12 * octaves, octaves
+
+
 def require_musescore():
     if not MUSESCORE.is_file():
         raise SetupError(f"MuseScore 4 was not found at {MUSESCORE}; install it from musescore.org")

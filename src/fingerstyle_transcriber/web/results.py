@@ -2,7 +2,7 @@ from functools import lru_cache
 
 from fingerstyle_transcriber.choices import CHOICES, NO_CHOICES
 from fingerstyle_transcriber.tab_data import TAB_DATA
-from fingerstyle_transcriber.tools import clock
+from fingerstyle_transcriber.tools import clock, nearest_octave
 from fingerstyle_transcriber.web.songs import SOURCE, read_json
 
 NUMBERS = ("No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine")
@@ -115,12 +115,14 @@ def describe_tab(numbers):
     return f"{shapes}, {tuning}, {capo}", describe_distance(tab["transpose"])
 
 
-def describe_distance(semitones):
+def describe_distance(transpose):
+    semitones, octaves = nearest_octave(transpose)
+    octave = f", one octave {'up' if octaves > 0 else 'down'}" if octaves else ""
     if semitones == 0:
-        return "Same pitch as the recording"
+        return f"Same {'notes' if octaves else 'pitch'} as the recording{octave}"
     unit = "semitone" if abs(semitones) == 1 else "semitones"
     side = "above" if semitones > 0 else "below"
-    return f"{abs(semitones)} {unit} {side} the recording"
+    return f"{abs(semitones)} {unit} {side} the recording{octave}"
 
 
 def number_word(count):

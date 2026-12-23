@@ -13,6 +13,7 @@ from fingerstyle_transcriber.arrangement import (
 from fingerstyle_transcriber.compare import (
     RATE,
     busiest_window,
+    compare_tab,
     join_excerpts,
     place_notes,
     write_sounds,
@@ -72,6 +73,24 @@ def test_excerpts_are_joined_with_a_pause():
 
     assert len(join_excerpts(track, [(0, 2), (5, 6)])) == 4 * RATE
     assert busiest_window([1, 10, 10.5, 11, 30], 5) == (9.5, 14.5)
+
+
+def test_the_recording_plays_in_the_nearest_octave_of_the_tab(monkeypatch, tmp_path, capsys):
+    sound = np.ones(RATE, dtype=np.float32)
+    commands = []
+    monkeypatch.setattr(compare, "require_ffmpeg", lambda *_: None)
+    monkeypatch.setattr(compare, "load_audio", lambda *_: sound)
+    monkeypatch.setattr(compare, "render_pitches", lambda pitches, _: dict.fromkeys(pitches, sound))
+    monkeypatch.setattr(compare, "run_ffmpeg", lambda *command: commands.append(command))
+    recording = {"transpose": 11, "notes": [(0, 0.5, 60, 100)]}
+    (tmp_path / "recording.json").write_text(json.dumps(recording), encoding="utf-8")
+
+    compare_tab(tmp_path / "song.wav", tmp_path)
+
+    (command,) = commands
+    graph = command[command.index("-filter_complex") + 1]
+    assert graph.startswith(f"[0]rubberband=pitch={2 ** (-1 / 12)},")
+    assert "song moved by -1 semitones" in capsys.readouterr().out
 
 
 def test_the_three_sound_files_have_one_length_and_one_timing(monkeypatch, tmp_path):

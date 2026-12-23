@@ -14,6 +14,7 @@ from fingerstyle_transcriber.tools import (
     SetupError,
     clock,
     load_audio,
+    nearest_octave,
     require_ffmpeg,
     run_ffmpeg,
     run_musescore,
@@ -65,10 +66,11 @@ def place_notes(notes, samples, seconds):
 
 
 def write_mix(audio, notes, transpose, target, excerpts=None, hits=(), parts=()):
-    filters = ["loudnorm", "amix", "alimiter"] + ["rubberband"] * (transpose != 0)
+    shift, _ = nearest_octave(transpose)
+    filters = ["loudnorm", "amix", "alimiter"] + ["rubberband"] * (shift != 0)
     require_ffmpeg(*filters)
-    shift = f"rubberband=pitch={2 ** (transpose / 12)}," if transpose else ""
-    song_filter = f"[0]{shift}loudnorm=I=-20:TP=-3,aresample={RATE}[song]"
+    pitch_filter = f"rubberband=pitch={2 ** (shift / 12)}," if shift else ""
+    song_filter = f"[0]{pitch_filter}loudnorm=I=-20:TP=-3,aresample={RATE}[song]"
     guitar_filter = f"[1]loudnorm=I=-19:TP=-3,aresample={RATE}[guitar]"
     mix = "amix=2:normalize=0:duration=first,alimiter=limit=0.9:level=0"
     encoding = ["-ac", 1, "-b:a", "192k"]
@@ -173,7 +175,8 @@ def compare_tab(audio, tab):
     write_mix(
         audio, recording["notes"], recording["transpose"], target, hits=recording.get("hits", ())
     )
-    print(f"song moved by {recording['transpose']:+d} semitones, guitar on the recorded beats")
+    shift, _ = nearest_octave(recording["transpose"])
+    print(f"song moved by {shift:+d} semitones, guitar on the recorded beats")
     return target
 
 
