@@ -1,17 +1,23 @@
 import shutil
 import time
 import traceback
+from datetime import datetime
 from threading import Event, RLock, Thread
 
 from fingerstyle_transcriber.web import computer, media
 from fingerstyle_transcriber.web.child import Child
+from fingerstyle_transcriber.web.lead_sheet_work import STEPS as LEAD_SHEET_STEPS
 from fingerstyle_transcriber.web.lead_sheet_work import make_lead_sheet
 from fingerstyle_transcriber.web.results import describe_source
 from fingerstyle_transcriber.web.songs import SOURCE, readable
+from fingerstyle_transcriber.web.tab_work import STEPS as TAB_STEPS
+from fingerstyle_transcriber.web.tab_work import make_tab, remove_half_tab
 
 TICK_SECONDS = 0.5
 CHECK_SECONDS = 2
 BUSY_SECONDS = 10
+TAB_WAITING = "waiting for the tab"
+WORK_STATES = ("waiting", TAB_WAITING)
 BY_ITSELF = "This song starts by itself"
 
 UNREADABLE = (
@@ -36,7 +42,8 @@ class SongQueue:
         self.download = download
         self.lock = RLock()
         self.closed = Event()
-        self.child = self.song = self.obstacle = None
+        self.child = self.song = self.work = None
+        self.obstacles = {}
         self.step = self.started = self.next_check = 0
         self.thread = Thread(target=self.keep_going)
 
@@ -87,17 +94,27 @@ class SongQueue:
         waiting = [
             (song, folder, about)
             for song, (folder, about) in self.songs.unfinished().items()
-            if about["state"] == "waiting"
+            if about["state"] in WORK_STATES
         ]
         if not waiting:
             return
 
         self.next_check = time.monotonic() + CHECK_SECONDS
-        self.obstacle = find_obstacle(self.download)
-        if self.obstacle is None:
-            self.song, folder, about = waiting[0]
-            self.step, self.started = 0, time.monotonic()
-            self.child = Child(make_lead_sheet, folder, folder / SOURCE, about["title"])
+        kinds = {about["state"] for _, _, about in waiting}
+        self.obstacles = {kind: find_obstacle(kind, self.download) for kind in kinds}
+        for song, folder, about in waiting:
+            if self.obstacles[about["state"]] is None:
+                self.start_work(song, folder, about)
+                return
+
+    def start_work(self, song, folder, about):
+        self.song, self.work = song, about["state"]
+        self.step, self.started = 0, time.monotonic()
+        source, title = folder / SOURCE, about["title"]
+        if self.work == TAB_WAITING:
+            self.child = Child(make_tab, folder, source, title, about["artist"])
+        else:
+            self.child = Child(make_lead_sheet, folder, source, title)
 
     def follow_child(self):
         for kind, *details in self.child.new_messages() if self.child else ():
@@ -105,31 +122,40 @@ class SongQueue:
                 self.step = details[0]
                 continue
 
-            folder = self.songs.folders().get(self.song)
+            folder, work = self.songs.folders().get(self.song), self.work
             self.end_child()
             if kind == "busy":
                 self.next_check = time.monotonic() + BUSY_SECONDS
-                self.obstacle = describe_card(computer.read_card())
+                self.obstacles[work] = describe_card(computer.read_card())
             elif folder and kind == "done":
                 self.songs.update(folder, state="done", problem=None)
             elif folder:
                 reason = f"{details[0][:1].upper()}{details[0][1:]}"
-                problem = ("This song could not be finished", reason)
-                self.songs.update(folder, state="failed", problem=problem)
+                if work == TAB_WAITING:
+                    self.leave_tab(folder, ("The tab could not be made", reason))
+                else:
+                    problem = ("This song could not be finished", reason)
+                    self.songs.update(folder, state="failed", problem=problem)
             return
 
     def end_child(self):
         if self.child:
             self.child.stop()
-            self.child = self.song = None
+            self.child = self.song = self.work = None
+
+    def leave_tab(self, folder, problem=None):
+        remove_half_tab(folder)
+        self.songs.update(folder, state="done", problem=problem)
 
     def stop(self, song):
         with self.lock:
             self.follow_child()
             if song == self.song:
-                folder = self.songs.folders().get(song)
+                folder, work = self.songs.folders().get(song), self.work
                 self.end_child()
-                if folder:
+                if folder and work == TAB_WAITING:
+                    self.leave_tab(folder)
+                elif folder:
                     self.songs.update(folder, state="stopped", problem=STOPPED)
 
     def start(self, song):
@@ -140,8 +166,25 @@ class SongQueue:
 
     def remove(self, song):
         with self.lock:
-            folder, _ = self.find(song)
+            folder, about = self.find(song)
+            if about["state"] == TAB_WAITING:
+                raise QueueError("This song has finished work.")
             shutil.rmtree(folder)
+
+    def cancel_tab(self, song):
+        with self.lock:
+            folder, about = self.find(song)
+            if about["state"] == TAB_WAITING:
+                self.leave_tab(folder)
+
+    def add_tab(self, song):
+        with self.lock:
+            folder = self.songs.folders().get(song)
+            about = folder and self.songs.about(folder)
+            if not about or about["state"] != "done" or not (folder / SOURCE).is_file():
+                raise QueueError("The tab of this song cannot be made here.")
+            added = datetime.now().isoformat()
+            self.songs.update(folder, state=TAB_WAITING, problem=None, added=added)
 
     def find(self, song):
         found = self.songs.unfinished().get(song)
@@ -161,12 +204,19 @@ class SongQueue:
             "title": about["file" if about["state"] == "refused" else "title"],
             "note": describe_source(about["artist"] or about["kind"], about["seconds"]),
             "state": about["state"],
+            "can_cancel": about["state"] == TAB_WAITING and song != self.song,
             "problem": about["problem"],
         }
         if song == self.song:
             elapsed = int(time.monotonic() - self.started)
-            return row | {"state": "running", "step": self.step, "elapsed": elapsed}
-        if about["state"] in ("new", "waiting"):
+            steps = TAB_STEPS if self.work == TAB_WAITING else LEAD_SHEET_STEPS
+            return row | {
+                "state": "running",
+                "step": self.step,
+                "steps": steps,
+                "elapsed": elapsed,
+            }
+        if about["state"] in ("new", *WORK_STATES):
             return row | {"state": "waiting", "problem": self.waiting_reason(about["state"])}
         return row
 
@@ -175,14 +225,16 @@ class SongQueue:
             return LOOKING if computer.has_ffmpeg() else describe_missing("FFmpeg")
         if self.child:
             return "Waiting for its turn", f"One song is made at a time. {BY_ITSELF}."
-        return self.obstacle or ("Waiting for its turn", f"{BY_ITSELF}.")
+        return self.obstacles.get(state) or ("Waiting for its turn", f"{BY_ITSELF}.")
 
 
-def find_obstacle(download):
+def find_obstacle(kind, download):
     if not computer.has_ffmpeg():
         return describe_missing("FFmpeg")
     if not computer.has_musescore():
         return describe_missing("MuseScore 4")
+    if kind == TAB_WAITING:
+        return None
     if not download.state()["ready"]:
         return describe_missing("the transcription model")
     return describe_card(computer.read_card())

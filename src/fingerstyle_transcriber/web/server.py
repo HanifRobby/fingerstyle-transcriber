@@ -108,7 +108,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def change(self, path, query):
         queue, download = self.server.queue, self.server.download
-        actions = {"stop": queue.stop, "start": queue.start, "remove": queue.remove}
+        actions = {
+            "stop": queue.stop,
+            "start": queue.start,
+            "remove": queue.remove,
+            "tab": queue.add_tab,
+            "cancel": queue.cancel_tab,
+        }
         _, _, *parts = path.split("/")
         if path == "/api/songs":
             self.add_song(query.get("name", [""])[0])

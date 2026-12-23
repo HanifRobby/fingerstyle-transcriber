@@ -1,7 +1,8 @@
 from functools import lru_cache
 
+from fingerstyle_transcriber.tab_data import TAB_DATA
 from fingerstyle_transcriber.tools import clock
-from fingerstyle_transcriber.web.songs import read_json
+from fingerstyle_transcriber.web.songs import SOURCE, read_json
 
 NUMBERS = ("No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine")
 PDF_FILES = {"tab": "tab/tab.pdf", "lead-sheet": "lead_sheet.pdf"}
@@ -15,23 +16,33 @@ def finished_songs(songs):
             continue
         score = folder / "notation/song_beats.txt"
         if score.is_file():
-            found.append((score.stat().st_mtime, describe_song(song, folder, about)))
+            found.append(
+                (score.stat().st_mtime, describe_song(song, folder, read_about(songs, folder)))
+            )
     return [row for _, row in sorted(found, key=lambda pair: pair[0], reverse=True)]
 
 
+def read_about(songs, folder):
+    length = read_facts(folder / "model/result.json", read_length)
+    from_terminal = {"title": folder.name, "artist": "", "seconds": length, "problem": None}
+    return songs.about(folder) or from_terminal
+
+
 def describe_song(song, folder, about):
-    if about is None:
-        length = read_facts(folder / "model/result.json", read_length)
-        about = {"title": folder.name, "artist": "", "seconds": length}
     pdf = next((name for name, path in PDF_FILES.items() if (folder / path).is_file()), None)
-    line, more = describe_results(folder)
+    line, more = about["problem"] or describe_results(folder)
+    has_tab_page = (folder / "tab" / TAB_DATA).is_file()
+    is_complete = has_tab_page and (folder / "tab/both.mp3").is_file()
     return {
         "id": song,
         "title": about["title"],
         "note": describe_source(about["artist"], about["seconds"]),
         "line": line,
         "more": more,
+        "problem": about["problem"],
         "pdf": pdf,
+        "has_tab_page": has_tab_page,
+        "can_make_tab": (folder / SOURCE).is_file() and not is_complete,
     }
 
 

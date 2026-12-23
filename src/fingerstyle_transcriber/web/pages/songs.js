@@ -4,7 +4,7 @@ const filePicker = document.getElementById("files");
 const dropZone = document.getElementById("drop");
 const adding = document.getElementById("adding");
 const refused = document.getElementById("refused");
-const buttonNames = { stop: "Stop", start: "Start again", remove: "Remove" };
+const buttonNames = { stop: "Stop", start: "Start again", remove: "Remove", cancel: "Cancel", tab: "Make the tab" };
 const buttonsOf = {
   running: ["stop"],
   waiting: ["remove"],
@@ -43,7 +43,10 @@ function queueRow(song) {
   const isRunning = song.state === "running";
   const row = fromTemplate(isRunning ? "running-row" : "queue-row");
   if (isRunning) {
-    row.querySelectorAll(".steps li").forEach((step, index) => {
+    song.steps.forEach((name, index) => {
+      const step = document.createElement("li");
+      step.textContent = name;
+      row.querySelector(".steps").append(step);
       step.classList.toggle("past", index < song.step);
       if (index === song.step) {
         step.ariaCurrent = "step";
@@ -54,14 +57,20 @@ function queueRow(song) {
     row.querySelector("svg").toggleAttribute("hidden", !["refused", "failed"].includes(song.state));
   }
   row.querySelector(".actions").append(
-    ...buttonsOf[song.state].map((action) => actionButton(song, action)),
+    ...(song.can_cancel ? ["cancel"] : buttonsOf[song.state]).map((action) => actionButton(song, action)),
   );
   return row;
 }
 
 function songRow(song) {
   const row = fromTemplate("song-row");
+  const actions = row.querySelector(".actions");
   fillFacts(row, song.line, song.more);
+  if (song.can_make_tab) {
+    const button = actionButton(song, "tab");
+    button.classList.add("primary");
+    actions.append(button);
+  }
   if (song.pdf) {
     const link = document.createElement("a");
     link.className = "button";
@@ -69,7 +78,7 @@ function songRow(song) {
     link.target = "_blank";
     link.textContent = song.pdf === "tab" ? "Open tab" : "Open lead sheet";
     link.ariaLabel = `${link.textContent}: ${song.title} (PDF, new tab)`;
-    row.append(link);
+    actions.append(link);
   }
   return row;
 }
@@ -134,13 +143,10 @@ function tellNews(queue, songs) {
   const news = [];
   const now = new Map();
   for (const song of queue) {
-    const step = document
-      .getElementById("running-row")
-      .content.querySelectorAll(".steps li")[song.step]?.textContent;
-    now.set(song.id, `${song.title}: ${step ?? song.problem[0]}`);
+    now.set(song.id, `${song.title}: ${song.steps?.[song.step] ?? song.problem[0]}`);
   }
   for (const song of songs) {
-    now.set(song.id, `${song.title}: finished`);
+    now.set(song.id, `${song.title}: ${song.problem ? song.line : "finished"}`);
   }
   for (const [id, text] of now) {
     if (told.get(id) !== text) {

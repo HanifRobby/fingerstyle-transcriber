@@ -13,7 +13,7 @@ CONTEXT = multiprocessing.get_context("spawn")
 class Child:
     def __init__(self, work, *arguments):
         self.messages, sender = CONTEXT.Pipe(duplex=False)
-        self.process = CONTEXT.Process(target=run, args=(work, sender, arguments), daemon=True)
+        self.process = CONTEXT.Process(target=run, args=(work, sender, arguments), daemon=False)
         self.process.start()
         sender.close()
 
@@ -45,7 +45,7 @@ def run(work, sender, arguments):
     try:
         work(tell, *arguments)
         tell("done")
-    except SetupError as error:
+    except (SetupError, ValueError) as error:
         tell("failed", str(error))
     except Exception as error:
         traceback.print_exc()
@@ -54,4 +54,6 @@ def run(work, sender, arguments):
 
 def end_with_the_server():
     multiprocessing.parent_process().join()
+    for helper in multiprocessing.active_children():
+        helper.kill()
     os._exit(1)

@@ -1,3 +1,6 @@
+STEPS = ("Read the sound", "Hear the notes", "Set the octaves", "Write the score")
+
+
 def make_lead_sheet(tell, folder, source, title):
     from fingerstyle_transcriber.corrections import write_corrections
     from fingerstyle_transcriber.lead_sheet import render_pdf, write_lead_sheet
