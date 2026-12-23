@@ -1,9 +1,12 @@
 import io
 import json
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 import pytest
 from web_help import make_old_song, write_mute_video, write_tagged_song, write_wave
 
+from fingerstyle_transcriber.web import songs as songs_module
 from fingerstyle_transcriber.web.media import read_media
 from fingerstyle_transcriber.web.results import finished_songs
 from fingerstyle_transcriber.web.songs import SOURCE, Songs, UploadError
@@ -54,6 +57,35 @@ def test_two_songs_with_the_same_name_get_two_folders(tmp_path):
 
     sources = [folder / SOURCE for folder, _ in songs.unfinished().values()]
     assert {source.read_bytes() for source in sources} == {b"one", b"two"}
+
+
+class StoppedClock(datetime):
+    @classmethod
+    def now(cls):
+        return cls(2026, 12, 23, 20)
+
+
+def test_songs_keep_their_order_when_the_clock_stands_still(monkeypatch, tmp_path):
+    monkeypatch.setattr(songs_module, "datetime", StoppedClock)
+    names = [f"song {number}" for number in range(12)]
+
+    for name in names[:6]:
+        add(Songs(tmp_path), f"{name}.mp3")
+    songs = Songs(tmp_path)
+    for name in names[6:]:
+        add(songs, f"{name}.mp3")
+
+    assert [about["title"] for _, about in songs.unfinished().values()] == names
+
+
+def test_songs_added_at_once_get_different_times(monkeypatch, tmp_path):
+    monkeypatch.setattr(songs_module, "datetime", StoppedClock)
+    songs = Songs(tmp_path)
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda number: add(songs, f"{number}.mp3"), range(24)))
+
+    assert len({about["added"] for _, about in songs.unfinished().values()}) == 24
 
 
 def test_an_upload_that_stops_halfway_leaves_nothing(tmp_path):

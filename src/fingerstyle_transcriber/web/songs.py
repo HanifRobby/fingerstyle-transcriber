@@ -2,7 +2,7 @@ import hashlib
 import json
 import shutil
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import PurePosixPath
 from threading import RLock
 
@@ -65,14 +65,21 @@ class Songs:
                 "file": label,
                 "kind": "File",
                 "seconds": None,
-                "added": datetime.now().isoformat(),
                 "state": "new",
                 "problem": None,
             }
-            self.save(folder, about)
+            with self.lock:
+                self.save(folder, about | {"added": self.next_time().isoformat()})
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
             raise
+
+    def next_time(self):
+        known = [about["added"] for about in map(self.about, self.folders().values()) if about]
+        now = datetime.now()
+        if not known:
+            return now
+        return max(now, datetime.fromisoformat(max(known)) + timedelta(microseconds=1))
 
     def about(self, folder):
         with self.lock:
