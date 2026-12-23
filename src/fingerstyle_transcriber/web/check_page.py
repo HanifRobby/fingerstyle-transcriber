@@ -81,24 +81,15 @@ def read_model(folder):
     )
 
 
-def save_check(songs, song, sent):
+def describe_check(songs, song, sent=None):
     folder = songs.folders().get(song)
-    if folder is None or not has_check_page(folder):
-        return None
-    heard = read_heard(folder)
+    heard = read_heard(folder) if folder and has_check_page(folder) else None
     if heard is None:
         return None
-    save_choices(folder, check_choices(sent, heard.grid, heard.chord_rows, heard.parts))
-    return describe_check(songs, song)
+    if sent is not None:
+        save_choices(folder, check_choices(sent, heard.grid, heard.chord_rows, heard.parts))
 
-
-def describe_check(songs, song):
-    folder = songs.folders().get(song)
-    if folder is None or not has_check_page(folder):
-        return None
-    about, heard = read_about(songs, folder), read_heard(folder)
-    if heard is None:
-        return None
+    about = read_about(songs, folder)
     choices = fitting_choices(read_choices(folder), heard.grid, heard.chord_rows, heard.parts)
     keys = place_keys(heard, choices)
     return {
@@ -139,19 +130,18 @@ def describe_bars(heard, choices, keys):
         sections[next(starts)] = name
 
     chords = [c for c in change_chords(grid, heard.chord_rows, choices) if c.start < c.end]
-    last = chords[-1] if chords else None
     bars = []
     for number, (left, right) in enumerate(pairwise(edges), 1):
         inside = []
         for chord in chords:
-            start, end = max(chord.start, left), edges[-1] if chord is last else chord.end
-            if chord.start >= right or end <= left:
+            start, end = max(chord.start, left), min(chord.end, right)
+            if start >= end:
                 continue
             key = key_at(keys, start)
             inside.append(
                 {
                     "at": start - left,
-                    "length": min(end, right) - start,
+                    "length": end - start,
                     "name": chord_name(chord.label, key),
                     "pitches": chord_pitches(chord.label),
                     "continues": chord.start < left,

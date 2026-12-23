@@ -5,7 +5,7 @@ from datetime import datetime
 from threading import Event, RLock, Thread
 
 from fingerstyle_transcriber.web import computer, media
-from fingerstyle_transcriber.web.check_page import save_check
+from fingerstyle_transcriber.web.check_page import describe_check
 from fingerstyle_transcriber.web.child import Child
 from fingerstyle_transcriber.web.lead_sheet_work import STEPS as LEAD_SHEET_STEPS
 from fingerstyle_transcriber.web.lead_sheet_work import make_lead_sheet
@@ -198,7 +198,7 @@ class SongQueue:
             about = folder and self.songs.about(folder)
             if about and about["state"] == TAB_WAITING:
                 raise QueueError(TAB_IN_WORK)
-            return save_check(self.songs, song, sent)
+            return describe_check(self.songs, song, sent)
 
     def find(self, song):
         found = self.songs.unfinished().get(song)

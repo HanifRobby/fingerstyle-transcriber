@@ -165,6 +165,7 @@ def test_everything_back_is_no_change(web, song):
         (b"\xff", "could not be read"),
         (b"[" * 100000, "could not be read"),
         (b"[]", "could not be read"),
+        (b"null", "could not be read"),
         (b'{"octaves": [], "chords": [], "key": "../x"}', "could not be read"),
         (
             b'{"octaves": [], "chords": [{"bar": 99, "at": 0, "name": "C"}], "key": null}',

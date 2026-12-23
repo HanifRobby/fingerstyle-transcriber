@@ -190,6 +190,8 @@ class Handler(BaseHTTPRequestHandler):
             sent = json.loads(self.rfile.read(length))
         except (ValueError, RecursionError) as error:
             raise ChoiceError(CHANGES_LOST) from error
+        if sent is None:
+            raise ChoiceError(CHANGES_LOST)
         page = self.server.queue.save_check(song, sent)
         if page is None:
             self.send_missing()
