@@ -13,6 +13,7 @@ from mir_eval import chord as chord_labels
 from music21 import pitch
 
 from fingerstyle_transcriber.arrangement import (
+    BARS_PER_HIT,
     HIT,
     MELODY,
     NO_CHORD,
@@ -23,7 +24,9 @@ from fingerstyle_transcriber.arrangement import (
     Song,
     arrange,
     blocked_events,
+    count_hits,
     hits_on_hand_shifts,
+    with_every_hit,
     with_hits,
     without_empty_end,
 )
@@ -313,7 +316,8 @@ def bar_range(text):
 
 
 def describe(arrangement, option, sheet):
-    hits = sum(note.role == HIT for note in arrangement.notes)
+    hits = count_hits(arrangement)
+    stray_hits = 0 if hits else count_hits(with_every_hit(arrangement))
     shifted_hits = hits_on_hand_shifts(arrangement)
     notes = tuple(note for note in arrangement.notes if note.role != HIT)
     arrangement = replace(arrangement, notes=notes)
@@ -334,6 +338,7 @@ def describe(arrangement, option, sheet):
         "cost": round(arrangement.cost, 1),
         "hits": hits,
         "hits_on_hand_shifts": shifted_hits,
+        "stray_hits_left_out": stray_hits,
         **measure(arrangement, violations, min(0, song.melody[0].start), song.end, hardest=5),
         "sections": [
             {"name": name, **measure(arrangement, violations, start, end)}
@@ -352,6 +357,8 @@ def describe_tab(name, summary):
         place = "at the pitch of the recording"
     hits, moving = summary["hits"], summary["hits_on_hand_shifts"]
     percussion = f"percussive hits: {hits}" + (f" ({moving} on a hand shift)" if hits else "")
+    if stray := summary["stray_hits_left_out"]:
+        percussion += f" ({stray} left out, fewer than one per {BARS_PER_HIT} bars)"
     return (
         f"{name}: {summary['tuning']}, capo {summary['capo']}, {summary['shapes']}, {place}, "
         f"highest fret {summary['highest_fret']}, "

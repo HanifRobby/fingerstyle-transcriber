@@ -286,12 +286,17 @@ def test_a_tab_states_its_distance_to_the_recording():
         "position_shifts_per_bar": [1, 2],
         "hits": 28,
         "hits_on_hand_shifts": 3,
+        "stray_hits_left_out": 0,
     }
+    stray = {"hits": 0, "hits_on_hand_shifts": 0, "stray_hits_left_out": 2}
 
     assert describe_tab("easiest", summary) == (
         "easiest: standard tuning, capo 1, C major shapes, 3 semitones below the recording "
         "(capo 4 matches it), highest fret 9, 3 position shifts, "
         "percussive hits: 28 (3 on a hand shift)"
+    )
+    assert describe_tab("easiest", summary | stray).endswith(
+        "percussive hits: 0 (2 left out, fewer than one per 8 bars)"
     )
 
 

@@ -14,6 +14,7 @@ from fingerstyle_transcriber.arrangement import (
     MelodyNote,
     Song,
     arrange,
+    count_hits,
     hits_on_hand_shifts,
     plan_events,
     repeated_events,
@@ -280,6 +281,16 @@ def test_a_hit_leaves_a_melody_on_a_low_string_ringing(song, arrangement):
 
     assert hit.notes[0] == notes[0]
     assert hit.notes[1].string == 0
+
+
+@pytest.mark.parametrize(("bars", "hits"), [(16, 2), (17, 0)])
+def test_fewer_than_one_hit_per_eight_bars_are_left_out(song, arrangement, bars, hits):
+    notes = (GuitarNote(0, 16, 1, 3, 3, 48, BASS),)
+    longer = replace(song, hits=(4, 12), end=16 * bars, bars=())
+    played = replace(arrangement, song=longer, notes=notes)
+
+    assert count_hits(with_hits(played)) == hits
+    assert hits or with_hits(played) == played
 
 
 def test_hits_on_a_hand_shift_are_counted(song, arrangement):

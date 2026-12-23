@@ -24,6 +24,7 @@ NO_CHORD = "N"
 NO_FINGERING = "no fingering"
 SHIFT_TOO_FAST = "the hand cannot move fast enough"
 UNHURRIED_SECONDS = 60
+BARS_PER_HIT = 8
 
 
 @dataclass(frozen=True)
@@ -192,7 +193,17 @@ def without_empty_end(arrangement):
     return replace(arrangement, song=trimmed)
 
 
+def count_hits(arrangement):
+    return sum(note.role == HIT for note in arrangement.notes)
+
+
 def with_hits(arrangement):
+    played = with_every_hit(arrangement)
+    bars = len(arrangement.song.bar_edges) - 1
+    return arrangement if count_hits(played) * BARS_PER_HIT < bars else played
+
+
+def with_every_hit(arrangement):
     guitar, notes = arrangement.guitar, list(arrangement.notes)
 
     for step in arrangement.song.hits:

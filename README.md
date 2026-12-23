@@ -49,7 +49,7 @@ uv sync
 
 4. **Arrange.** The easiest tab is written to `output/song/tab` as MusicXML, PDF, Guitar Pro, MIDI, text and MP3. When another set of hand shapes is closer to the pitch of the recording and at most 25% harder by the program's own measure, a second tab is written to `output/song/tab/closest`. Choose one version yourself with `--tuning`, `--capo` and `--transpose`. Add `--title` and `--artist` for the heading, and `--bars 1-8` for a part of the song. When only the vocal or only the instrumental line pushes the hand high up the neck, the command names the octave option that gives an easier tab.
 
-   When the drums of a song in 4/4 or 2/4 have a clear backbeat, the tab gets percussive hits, written as X, on beats 2 and 4. They follow the recording and are left out where a low string is played. `--no-hits` turns them off.
+   When the drums of a song in 4/4 or 2/4 have a clear backbeat, the tab gets percussive hits, written as X, on beats 2 and 4. They follow the recording and are left out where a low string is played. A tab that would get fewer than one hit per 8 bars gets none. `--no-hits` turns them off.
 
    ```sh
    uv run python -m fingerstyle_transcriber.arrange output/song output/song/tab
