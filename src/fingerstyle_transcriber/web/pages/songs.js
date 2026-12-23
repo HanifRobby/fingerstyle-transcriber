@@ -71,6 +71,14 @@ function songRow(song) {
     button.classList.add("primary");
     actions.append(button);
   }
+  if (!song.has_tab_page && song.has_check_page) {
+    const link = document.createElement("a");
+    link.className = "button";
+    link.href = `/song/${song.id}/check`;
+    link.textContent = "Check";
+    link.ariaLabel = `Check: ${song.title}`;
+    actions.append(link);
+  }
   if (song.has_tab_page) {
     const link = document.createElement("a");
     link.className = "button";

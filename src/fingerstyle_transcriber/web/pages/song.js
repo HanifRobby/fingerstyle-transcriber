@@ -33,11 +33,18 @@ function fillSongHeader(song, active) {
   artist.textContent = song.artist;
   artist.hidden = !song.artist;
   document.getElementById("song-nav").ariaLabel = song.title;
+  const check = document.getElementById("nav-check");
   const versions = document.getElementById("nav-versions");
   const tab = document.getElementById("nav-tab");
+  if (check) {
+    check.href = `/song/${song.id}/check`;
+  }
   versions.href = `/song/${song.id}/versions`;
   tab.href = `/song/${song.id}/tab`;
-  (active === "versions" ? versions : tab).ariaCurrent = "page";
+  const links = { check, versions, tab };
+  if (links[active]) {
+    links[active].ariaCurrent = "page";
+  }
 }
 
 function showSongNotice(element, before, linkText) {
