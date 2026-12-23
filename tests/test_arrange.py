@@ -11,6 +11,7 @@ import pytest
 from fingerstyle_transcriber.arrange import (
     automatic_lines,
     check_meter,
+    choose_versions,
     closest_to_recording,
     describe_moves,
     describe_tab,
@@ -23,6 +24,7 @@ from fingerstyle_transcriber.arrange import (
     pickup_start,
     rank_options,
     read_song,
+    search_moved_song,
 )
 from fingerstyle_transcriber.arrangement import (
     BASS,
@@ -268,6 +270,48 @@ def test_an_easier_hand_at_nearly_the_same_cost_comes_first(other, is_chosen):
     assert names[0] == ("other" if is_chosen else "cheapest")
     assert sorted(names) == ["cheapest", "middle", "other"]
     assert names[1:] == [name for name in ("cheapest", "middle", "other") if name != names[0]]
+
+
+def fake_choice(cost, fret, transpose, *positions):
+    return fake_arrangement(cost, fret, *positions), (STANDARD_TUNING, 0, transpose)
+
+
+def test_the_second_version_of_a_moved_song_has_the_same_phrases_moved():
+    recorded = [fake_choice(100, 15, -6, 1, 5)]
+    moved = [fake_choice(90, 8, -6, 1, 5), fake_choice(100, 9, -1, 1, 5, 1)]
+
+    assert choose_versions(recorded, moved) == (moved, moved[1])
+    assert choose_versions(recorded, moved[:1]) == (moved[:1], recorded[0])
+
+
+def test_a_closer_version_that_is_also_easier_is_the_only_one():
+    harder, closer = fake_choice(100, 11, 3, 1, 5, 1), fake_choice(120, 9, 0, 1, 5)
+
+    assert choose_versions([], [harder, closer]) == ([closer, harder], None)
+
+
+def test_a_moved_song_keeps_shapes_with_more_shifts_for_the_second_version(monkeypatch):
+    choices = [
+        fake_choice(80, 9, 2, 1, 5, 1),
+        fake_choice(90, 8, -6, 1, 5),
+        fake_choice(95, 16, 1, 1, 1),
+    ]
+    monkeypatch.setattr("fingerstyle_transcriber.arrange.rank_options", lambda *_: choices)
+
+    ranking = search_moved_song(None, [], [fake_choice(100, 15, -6, 1, 5)])
+
+    assert ranking == [choices[1], choices[0]]
+
+
+def test_a_song_with_moved_phrases_is_searched_in_every_shape(one_thread):
+    song = make_song(("vocal", 64), ("instrumental", 79))
+    options = [(STANDARD_TUNING, 0, transpose) for transpose in range(8)]
+
+    recorded, ranking = lower_song(song, options)
+    tried = {option for _, option in recorded[:5]}
+
+    assert ranking[0][0].song.melody != recorded[0][0].song.melody
+    assert {option for _, option in ranking} - tried
 
 
 def test_only_lines_without_a_hand_set_octave_can_move(tmp_path):

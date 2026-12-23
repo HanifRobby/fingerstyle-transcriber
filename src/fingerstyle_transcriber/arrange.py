@@ -274,33 +274,64 @@ def easier_than(recorded, ranking):
     )
 
 
+def version_frets(ranking):
+    easiest = ranking[0]
+    closest = closest_to_recording(ranking) or easiest
+    return [highest_fret(easiest[0]), highest_fret(closest[0])]
+
+
+def search_moved_song(song, options, recorded):
+    ranking = by_cost(rank_options(song, options))
+    easier = easier_than(recorded, ranking)
+    if not easier:
+        return []
+    highest = highest_fret(recorded[0][0])
+    lower = [choice for choice in ranking if highest_fret(choice[0]) < highest]
+    return [easier[0], *(choice for choice in lower if choice is not easier[0])]
+
+
 def lower_high_phrases(song, recorded, options, lines):
     ranking = recorded
     for songs in lowerings(song, lines):
         if ranking and not climbs(ranking):
             break
 
-        enough, best = HIGH_FRET, []
+        enough, best = [HIGH_FRET], []
         tried = [option for _, option in recorded[:WRITTEN_OPTIONS]]
         if not recorded:
             *songs, lowest = until_narrowest(songs)
             best = easier_than(ranking, rank_options(lowest, options))
             if not best:
                 continue
-            enough = max(enough, highest_fret(best[0][0]))
+            enough = [max(HIGH_FRET, fret) for fret in version_frets(best)]
             closest = closest_to_recording(best)
             chosen = best[:WRITTEN_OPTIONS] + ([closest] if closest else [])
             tried = list(dict.fromkeys(option for _, option in chosen))
 
         for lowered in songs:
             found = easier_than(ranking, rank_options(lowered, tried))
-            if found and highest_fret(found[0][0]) <= enough:
-                best = found
+            if not found:
+                continue
+            frets = version_frets(found)
+            is_enough = all(fret <= most for fret, most in zip(frets, enough, strict=False))
+            if is_enough or not best or frets[0] < highest_fret(best[0][0]):
+                best, moved = found, lowered
+            if is_enough:
                 break
-            if found and (not best or highest_fret(found[0][0]) < highest_fret(best[0][0])):
-                best = found
+
+        if recorded and best:
+            best = search_moved_song(moved, options, ranking) or best
         ranking = best or ranking
     return ranking
+
+
+def choose_versions(recorded, ranking):
+    closest = closest_to_recording(ranking)
+    if not closest and recorded and ranking is not recorded:
+        closest = closest_to_recording(recorded) or recorded[0]
+    if closest and is_easier(closest, ranking[0]):
+        return [closest, *(choice for choice in ranking if choice is not closest)], None
+    return ranking, closest
 
 
 def by_cost(ranking):
@@ -524,9 +555,7 @@ def run(args):
         numbers.write_text(json.dumps(summaries, indent=2), encoding="utf-8")
         return summaries[0]
 
-    closest = closest_to_recording(ranking)
-    if recorded and ranking is not recorded:
-        closest = closest_to_recording(recorded) or recorded[0]
+    ranking, closest = choose_versions(recorded, ranking)
     easiest = write_tab(ranking[:WRITTEN_OPTIONS], args.output)
     print(describe_tab("easiest", easiest))
     if easiest["moved_phrases"]:
