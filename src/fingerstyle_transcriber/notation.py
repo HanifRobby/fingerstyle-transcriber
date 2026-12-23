@@ -1,7 +1,7 @@
 from dataclasses import dataclass, replace
 from itertools import pairwise
 
-from fingerstyle_transcriber.arrangement import MELODY, NO_CHORD, STEPS_PER_BEAT
+from fingerstyle_transcriber.arrangement import HIT, MELODY, NO_CHORD, STEPS_PER_BEAT
 from fingerstyle_transcriber.fretboard import DROP_D_TUNING, STANDARD_TUNING, STRING_COUNT, Guitar
 
 TUNING_NAMES = {STANDARD_TUNING: "standard tuning", DROP_D_TUNING: "drop D tuning"}
@@ -210,7 +210,10 @@ def ascii_tab(arrangement, sheet, bars_per_line=2):
     song, guitar = arrangement.song, arrangement.guitar
     bars = list(pairwise(bar_lines(song)))
     headings = sheet.headings
-    frets = {(note.start, note.string): str(note.fret) for note in arrangement.notes}
+    frets = {
+        (note.start, note.string): "X" if note.role == HIT else str(note.fret)
+        for note in arrangement.notes
+    }
     names = chord_names(song, sheet)
     blocks = [
         "\n".join(filter(None, (sheet.title, sheet.artist)))

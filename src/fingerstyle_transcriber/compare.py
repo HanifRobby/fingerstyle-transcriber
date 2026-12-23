@@ -6,9 +6,11 @@ from pathlib import Path
 import numpy as np
 import pretty_midi
 
+from fingerstyle_transcriber.arrangement import MELODY
 from fingerstyle_transcriber.corrections import clock
 from fingerstyle_transcriber.lead_sheet import read_grid, read_melody
-from fingerstyle_transcriber.tab_export import STEEL_GUITAR
+from fingerstyle_transcriber.percussion import add_hits
+from fingerstyle_transcriber.tab_export import STEEL_GUITAR, VELOCITIES
 from fingerstyle_transcriber.tools import (
     SetupError,
     load_audio,
@@ -62,7 +64,7 @@ def place_notes(notes, samples, seconds):
     return track
 
 
-def write_mix(audio, notes, transpose, target, excerpts=None):
+def write_mix(audio, notes, transpose, target, excerpts=None, hits=()):
     filters = ["loudnorm", "amix", "alimiter"] + ["rubberband"] * (transpose != 0)
     require_ffmpeg(*filters)
     shift = f"rubberband=pitch={2 ** (transpose / 12)}," if transpose else ""
@@ -75,6 +77,8 @@ def write_mix(audio, notes, transpose, target, excerpts=None):
         song = load_audio(audio, RATE)
         samples = render_pitches(sorted({note[2] for note in notes}), folder)
         guitar = place_notes(notes, samples, len(song) / RATE)
+        melody = [start for start, _, _, velocity in notes if velocity == VELOCITIES[MELODY]]
+        guitar = add_hits(guitar, hits, melody, RATE)
         if excerpts:
             song, guitar = (join_excerpts(track, excerpts) for track in (song, guitar))
         for file_name, track in (("song", song), ("guitar", guitar)):
@@ -139,7 +143,9 @@ def compare_tab(audio, tab):
         raise SetupError(f"no arrangement in {tab}; run fingerstyle_transcriber.arrange first")
     recording = json.loads(source.read_text(encoding="utf-8"))
     target = tab / "compare.mp3"
-    write_mix(audio, recording["notes"], recording["transpose"], target)
+    write_mix(
+        audio, recording["notes"], recording["transpose"], target, hits=recording.get("hits", ())
+    )
     print(f"song moved by {recording['transpose']:+d} semitones, guitar on the recorded beats")
     return target
 

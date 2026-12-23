@@ -13,6 +13,7 @@ from mir_eval import chord as chord_labels
 from music21 import pitch
 
 from fingerstyle_transcriber.arrangement import (
+    HIT,
     MELODY,
     NO_CHORD,
     STEPS_PER_BEAT,
@@ -22,10 +23,12 @@ from fingerstyle_transcriber.arrangement import (
     Song,
     arrange,
     blocked_events,
+    hits_on_hand_shifts,
+    with_hits,
     without_empty_end,
 )
 from fingerstyle_transcriber.fretboard import DROP_D_TUNING, STANDARD_TUNING, Guitar
-from fingerstyle_transcriber.lead_sheet import read_grid, read_melody, read_rows, render_pdf
+from fingerstyle_transcriber.lead_sheet import read_grid, read_melody, read_rows
 from fingerstyle_transcriber.notation import TUNING_NAMES, Key, Sheet, ascii_tab, expected_notes
 from fingerstyle_transcriber.playability import bar_and_beat, find_violations, measure
 from fingerstyle_transcriber.tab_export import (
@@ -33,6 +36,7 @@ from fingerstyle_transcriber.tab_export import (
     read_gp5,
     read_musicxml,
     render_audio,
+    render_tab_pdf,
     write_gp5,
     write_midi,
     write_musicxml,
@@ -112,6 +116,8 @@ def read_song(folder, first_bar=1, last_bar=None):
         if not sections or sections[-1][1] != name.capitalize():
             sections.append((start, name.capitalize()))
 
+    hit_times = read_report(folder).get("hits", {}).get("seconds", ())
+    hits = [grid.sixteenth(time) - origin for time in hit_times]
     song = Song(
         tuple(note for note in melody if first <= note.start < end),
         tuple(chords),
@@ -121,8 +127,14 @@ def read_song(folder, first_bar=1, last_bar=None):
         origin,
         bars,
         meters,
+        tuple(hit for hit in hits if 0 <= hit < end),
     )
     return song, tuple(keys), tuple(sections)
+
+
+def read_report(transcription):
+    source = transcription / "corrections.json"
+    return json.loads(source.read_text(encoding="utf-8")) if source.is_file() else {}
 
 
 def check_meter(meters):
@@ -230,11 +242,11 @@ def export(arrangement, sheet, folder):
     if read_musicxml(musicxml, arrangement.guitar.capo) != expected:
         raise ValueError(f"{musicxml} does not match the arrangement")
 
-    render_pdf(musicxml)
+    render_tab_pdf(arrangement, musicxml)
     for name, speed in ((stem, 1.0), (f"{stem}_slow", SLOW_SPEED)):
         midi = folder / f"{name}.mid"
         write_midi(arrangement, midi, speed)
-        render_audio(midi, midi.with_suffix(".mp3"))
+        render_audio(arrangement, midi, midi.with_suffix(".mp3"), speed)
 
 
 def recorded_notes(arrangement, grid):
@@ -247,17 +259,16 @@ def recorded_notes(arrangement, grid):
             VELOCITIES[note.role],
         )
         for note in arrangement.notes
+        if note.role != HIT
     ]
 
 
 def read_octaves(transcription):
-    source = transcription / "corrections.json"
-    if not source.is_file():
-        return {}
-    report = json.loads(source.read_text(encoding="utf-8"))
+    report = read_report(transcription)
     return {
         line: max((phrase["octaves"] for phrase in report[line]["phrases"]), default=0)
         for line in ("vocal", "instrumental")
+        if line in report
     }
 
 
@@ -284,7 +295,13 @@ def octave_hint(arrangement, octaves, highest=HIGH_FRET):
 def write_recording(choice, transcription, folder):
     arrangement, (_, _, transpose) = choice
     grid = read_grid(transcription)
-    content = {"transpose": transpose, "notes": recorded_notes(arrangement, grid)}
+    first = arrangement.song.recording_step
+    hits = [grid.seconds(note.start + first) for note in arrangement.notes if note.role == HIT]
+    content = {
+        "transpose": transpose,
+        "notes": recorded_notes(arrangement, grid),
+        "hits": hits,
+    }
     (folder / "recording.json").write_text(json.dumps(content), encoding="utf-8")
 
 
@@ -296,6 +313,10 @@ def bar_range(text):
 
 
 def describe(arrangement, option, sheet):
+    hits = sum(note.role == HIT for note in arrangement.notes)
+    shifted_hits = hits_on_hand_shifts(arrangement)
+    notes = tuple(note for note in arrangement.notes if note.role != HIT)
+    arrangement = replace(arrangement, notes=notes)
     limits = ArrangerSettings().limits
     violations = find_violations(arrangement, limits)
     song = arrangement.song
@@ -311,6 +332,8 @@ def describe(arrangement, option, sheet):
         "capo_matching_recording": capo - transpose if capo - transpose in CAPOS else None,
         "shapes": sheet.shape_statement(0),
         "cost": round(arrangement.cost, 1),
+        "hits": hits,
+        "hits_on_hand_shifts": shifted_hits,
         **measure(arrangement, violations, min(0, song.melody[0].start), song.end, hardest=5),
         "sections": [
             {"name": name, **measure(arrangement, violations, start, end)}
@@ -327,10 +350,13 @@ def describe_tab(name, summary):
     place = f"{abs(distance)} {unit} {side} the recording ({match} matches it)"
     if distance == 0:
         place = "at the pitch of the recording"
+    hits, moving = summary["hits"], summary["hits_on_hand_shifts"]
+    percussion = f"percussive hits: {hits}" + (f" ({moving} on a hand shift)" if hits else "")
     return (
         f"{name}: {summary['tuning']}, capo {summary['capo']}, {summary['shapes']}, {place}, "
         f"highest fret {summary['highest_fret']}, "
-        f"{sum(summary['position_shifts_per_bar'])} position shifts"
+        f"{sum(summary['position_shifts_per_bar'])} position shifts, "
+        f"{percussion}"
     )
 
 
@@ -343,6 +369,7 @@ def main():
     parser.add_argument("--artist", default="")
     parser.add_argument("--tuning", choices=TUNINGS)
     parser.add_argument("--capo", type=int, choices=CAPOS)
+    parser.add_argument("--no-hits", action="store_true", help="leave out the percussive hits")
     parser.add_argument("--transpose", type=int, choices=TRANSPOSITIONS)
     args = parser.parse_args()
 
@@ -358,6 +385,8 @@ def run(args):
     song, keys, sections = read_song(args.transcription, *args.bars)
     if not song.melody:
         raise ValueError("these bars have no melody")
+    if args.no_hits:
+        song = replace(song, hits=())
     require_musescore()
     require_ffmpeg()
 
@@ -374,7 +403,7 @@ def run(args):
     print(f"{len({shape(option) for _, option in ranking})} hand shapes can be played")
 
     def write_tab(choices, folder):
-        arrangements = [(without_empty_end(a), option) for a, option in choices]
+        arrangements = [(with_hits(without_empty_end(a)), option) for a, option in choices]
         sheets = [
             Sheet(
                 args.title,

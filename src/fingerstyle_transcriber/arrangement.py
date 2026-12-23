@@ -18,7 +18,8 @@ from fingerstyle_transcriber.fretboard import (
 
 STEPS_PER_BEAT = 4
 STEPS_PER_EIGHTH = 2
-MELODY, BASS, INNER = "melody", "bass", "inner"
+MELODY, BASS, INNER, HIT = "melody", "bass", "inner", "hit"
+THUMB_STRINGS = (1, 0, 2)
 NO_CHORD = "N"
 NO_FINGERING = "no fingering"
 SHIFT_TOO_FAST = "the hand cannot move fast enough"
@@ -103,6 +104,7 @@ class Song:
     recording_step: int = 0
     bars: tuple = ()
     meters: tuple = ()
+    hits: tuple = ()
 
     @property
     def bar_edges(self):
@@ -188,6 +190,40 @@ def without_empty_end(arrangement):
     chords = tuple(replace(c, end=min(c.end, end)) for c in song.chords if c.start < end)
     trimmed = replace(song, chords=chords, end=end, bars=bars, meters=song.meters[: len(bars) - 1])
     return replace(arrangement, song=trimmed)
+
+
+def with_hits(arrangement):
+    guitar, notes = arrangement.guitar, list(arrangement.notes)
+
+    for step in arrangement.song.hits:
+        is_taken = any(note.start == step and note.string in THUMB_STRINGS for note in notes)
+        if is_taken or step >= arrangement.song.end:
+            continue
+        ringing = [note for note in notes if note.start < step < note.end]
+        held = {note.string for note in ringing if note.role == MELODY}
+        bass = [note.string for note in notes if note.role == BASS and note.start < step][-1:]
+        string = next(
+            (s for s in (*bass, *THUMB_STRINGS) if s in THUMB_STRINGS and s not in held), None
+        )
+        if string is None:
+            continue
+
+        stopped = {note for note in ringing if note.string in THUMB_STRINGS and note.role != MELODY}
+        notes = [replace(note, end=step) if note in stopped else note for note in notes]
+        later = [note.start for note in notes if note.string == string and note.start > step]
+        end = min([step + STEPS_PER_EIGHTH, *later])
+        notes.append(GuitarNote(step, end, string, 0, 0, guitar.pitch(string, 0), HIT))
+
+    return replace(arrangement, notes=tuple(notes))
+
+
+def hits_on_hand_shifts(arrangement):
+    shifts = {
+        step
+        for (_, before), (step, after) in pairwise(arrangement.hands)
+        if before.position != after.position
+    }
+    return sum(note.role == HIT and note.start in shifts for note in arrangement.notes)
 
 
 def strong_steps(bar_length):

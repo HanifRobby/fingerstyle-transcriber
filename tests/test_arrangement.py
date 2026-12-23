@@ -4,16 +4,20 @@ import pytest
 
 from fingerstyle_transcriber.arrangement import (
     BASS,
+    HIT,
     INNER,
     MELODY,
     NO_CHORD,
     ArrangerSettings,
     Chord,
+    GuitarNote,
     MelodyNote,
     Song,
     arrange,
+    hits_on_hand_shifts,
     plan_events,
     repeated_events,
+    with_hits,
     without_empty_end,
 )
 from fingerstyle_transcriber.fretboard import DROP_D_TUNING, Guitar
@@ -248,3 +252,40 @@ def test_fills_may_rise_above_a_low_melody_that_has_stopped():
 
     assert {4, 6, 8, 10, 12} <= onsets
     assert find_violations(arrangement, SETTINGS.limits) == []
+
+
+def test_hits_stop_the_low_strings_and_change_no_onset(song, arrangement):
+    notes = (
+        GuitarNote(0, 16, 1, 3, 3, 48, BASS),
+        GuitarNote(0, 16, 4, 1, 1, 60, INNER),
+        GuitarNote(0, 16, 5, 0, 0, 64, MELODY),
+        GuitarNote(12, 16, 2, 2, 2, 52, INNER),
+    )
+    played = replace(arrangement, song=replace(song, hits=(4, 12, 40)), notes=notes)
+
+    hit = with_hits(played)
+
+    assert [(n.start, n.end, n.string) for n in hit.notes if n.role == HIT] == [(4, 6, 1)]
+    assert [n.end for n in hit.notes if n.role != HIT] == [4, 16, 16, 16]
+    assert [replace(n, end=0) for n in hit.notes if n.role != HIT] == [
+        replace(n, end=0) for n in notes
+    ]
+
+
+def test_a_hit_leaves_a_melody_on_a_low_string_ringing(song, arrangement):
+    notes = (GuitarNote(0, 8, 1, 3, 3, 48, MELODY),)
+    played = replace(arrangement, song=replace(song, hits=(4,)), notes=notes)
+
+    hit = with_hits(played)
+
+    assert hit.notes[0] == notes[0]
+    assert hit.notes[1].string == 0
+
+
+def test_hits_on_a_hand_shift_are_counted(song, arrangement):
+    before, after = (replace(arrangement.hands[0][1], position=p) for p in (1, 5))
+    played = replace(
+        arrangement, song=replace(song, hits=(4, 12)), notes=(), hands=((0, before), (4, after))
+    )
+
+    assert hits_on_hand_shifts(with_hits(played)) == 1

@@ -17,6 +17,46 @@ BACKBEATS = (2, 6)
 CLEAR_HIT = 1.5
 CLEAR_BACKBEAT = 0.6
 FEWEST_WINDOWS = 8
+ATTACK_SECONDS = 0.03
+HIT_LEVEL = 0.5
+
+
+def hit_sound(rate):
+    time = np.arange(round(0.25 * rate)) / rate
+    strings = sum(
+        level * np.sin(2 * np.pi * harmonic * frequency * time) / harmonic
+        for frequency, level in ((110.0, 1.0), (146.8, 0.7))
+        for harmonic in range(1, 9)
+    )
+    drop = 95 * time + 0.54 * (1 - np.exp(-time / 0.012))
+    thump = np.sin(2 * np.pi * drop)
+    spectrum = np.fft.rfft(np.random.default_rng(1).standard_normal(len(time)))
+    frequencies = np.fft.rfftfreq(len(time), 1 / rate)
+    spectrum[(frequencies < 900) | (frequencies > 3000)] = 0
+    scrape = np.fft.irfft(spectrum, len(time))
+    parts = ((strings, 0.7, 0.018), (thump, 0.6, 0.022), (scrape, 0.22, 0.007))
+    sound = sum(
+        level * part / np.abs(part).max() * np.exp(-time / decay) for part, level, decay in parts
+    )
+    return (sound * np.minimum(1, time / 0.001)).astype(np.float32)
+
+
+def add_hits(track, hits, melody, rate):
+    def loudness(sound):
+        return np.sqrt(np.mean(sound[: round(ATTACK_SECONDS * rate)] ** 2))
+
+    starts = [round(start * rate) for start in melody if 0 <= start * rate < len(track) - 1]
+    if not hits or not starts:
+        return track
+
+    sound = hit_sound(rate)
+    usual = np.median([loudness(track[start:]) for start in starts])
+    sound *= HIT_LEVEL * usual / loudness(sound)
+    mixed = track.copy()
+    for start in hits:
+        room = mixed[max(0, round(start * rate)) :][: len(sound)]
+        room += sound[: len(room)]
+    return mixed
 
 
 def percussive_attacks(samples):

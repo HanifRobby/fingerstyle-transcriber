@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from xml.etree import ElementTree
@@ -228,7 +229,7 @@ def test_the_second_tab_is_another_shape_closer_to_the_recording(ranked, closest
 def test_a_second_tab_from_an_earlier_run_is_named(
     monkeypatch, capsys, one_thread, transcription, tmp_path
 ):
-    for name in ("require_musescore", "require_ffmpeg", "render_pdf", "render_audio"):
+    for name in ("require_musescore", "require_ffmpeg", "render_tab_pdf", "render_audio"):
         monkeypatch.setattr(f"fingerstyle_transcriber.arrange.{name}", lambda *_: None)
     options = ["--tuning", "standard", "--capo", "0", "--transpose", "0"]
     command = ["arrange", str(transcription), str(tmp_path / "tab"), *options]
@@ -243,6 +244,37 @@ def test_a_second_tab_from_an_earlier_run_is_named(
     assert "closest is from an earlier run" in capsys.readouterr().out
 
 
+def test_hits_of_the_recording_can_be_turned_off(
+    monkeypatch, capsys, one_thread, transcription, tmp_path
+):
+    for name in ("require_musescore", "require_ffmpeg", "render_tab_pdf", "render_audio"):
+        monkeypatch.setattr(f"fingerstyle_transcriber.arrange.{name}", lambda *_: None)
+    options = ["--tuning", "standard", "--capo", "0", "--transpose", "0"]
+
+    def arranged(folder, *more):
+        command = ["arrange", str(transcription), str(tmp_path / folder), *options, *more]
+        monkeypatch.setattr("sys.argv", command)
+        main()
+        files = {f.suffix: f.read_bytes() for f in (tmp_path / folder).glob(f"{folder}.*")}
+        summary = json.loads((tmp_path / folder / "numbers.json").read_text())[0]
+        recording = json.loads((tmp_path / folder / "recording.json").read_text())
+        return files, summary["hits"], recording["hits"]
+
+    without_data = arranged("tab")
+    report = {"hits": {"backbeat": True, "seconds": [1.5, 3.5]}}
+    (transcription / "corrections.json").write_text(json.dumps(report), encoding="utf-8")
+    (tmp_path / "tab").rename(tmp_path / "before")
+    turned_off = arranged("tab", "--no-hits")
+    (tmp_path / "tab").rename(tmp_path / "off")
+    with_data = arranged("tab")
+
+    assert without_data[1:] == turned_off[1:] == (0, [])
+    assert without_data[0] == turned_off[0]
+    assert with_data[1:] == (1, [3.5])
+    assert b"-X-" in with_data[0][".txt"]
+    assert "percussive hits: 1 (" in capsys.readouterr().out
+
+
 def test_a_tab_states_its_distance_to_the_recording():
     summary = {
         "tuning": "standard tuning",
@@ -252,11 +284,14 @@ def test_a_tab_states_its_distance_to_the_recording():
         "capo_matching_recording": 4,
         "highest_fret": 9,
         "position_shifts_per_bar": [1, 2],
+        "hits": 28,
+        "hits_on_hand_shifts": 3,
     }
 
     assert describe_tab("easiest", summary) == (
         "easiest: standard tuning, capo 1, C major shapes, 3 semitones below the recording "
-        "(capo 4 matches it), highest fret 9, 3 position shifts"
+        "(capo 4 matches it), highest fret 9, 3 position shifts, "
+        "percussive hits: 28 (3 on a hand shift)"
     )
 
 

@@ -1,14 +1,18 @@
+import re
+import tempfile
 from itertools import pairwise
+from pathlib import Path
 from xml.etree import ElementTree
 
 import guitarpro
 import pretty_midi
 from guitarpro import models as gp
 from music21 import pitch
+from scipy.io import wavfile
 
-from fingerstyle_transcriber.arrangement import BASS, INNER, MELODY, NO_CHORD, STEPS_PER_BEAT
+from fingerstyle_transcriber.arrangement import BASS, HIT, INNER, MELODY, NO_CHORD, STEPS_PER_BEAT
 from fingerstyle_transcriber.fretboard import STRING_COUNT
-from fingerstyle_transcriber.lead_sheet import CHORD_KINDS, spell
+from fingerstyle_transcriber.lead_sheet import CHORD_KINDS, render_pdf, spell
 from fingerstyle_transcriber.notation import (
     NOTE_VALUES,
     bar_lines,
@@ -18,9 +22,11 @@ from fingerstyle_transcriber.notation import (
     system_starts,
     voice_items,
 )
-from fingerstyle_transcriber.tools import run_ffmpeg, run_musescore
+from fingerstyle_transcriber.percussion import add_hits
+from fingerstyle_transcriber.tools import load_audio, run_ffmpeg, run_musescore
 
 STEEL_GUITAR = 25
+AUDIO_RATE = 44100
 VELOCITIES = {MELODY: 104, BASS: 80, INNER: 58}
 MUSICXML_KINDS = {
     "dominant-seventh": "dominant",
@@ -28,6 +34,9 @@ MUSICXML_KINDS = {
     "minor-major-seventh": "major-minor",
     "suspended-fourth-seventh": "suspended-fourth",
 }
+MARKED_HIT = re.compile(
+    r"<head>cross</head>\s*<fret>\d+</fret>\s*<string>\d+</string>(?!\s*<dead>)"
+)
 GP_VALUES = {"16th": 16, "eighth": 8, "quarter": 4, "half": 2, "whole": 1}
 
 
@@ -58,12 +67,38 @@ def write_midi(arrangement, path, speed=1.0):
     midi.write(str(path))
 
 
-def render_audio(midi, target):
-    raw = target.with_suffix(".raw.mp3")
+def render_audio(arrangement, midi, target, speed=1.0):
+    raw = target.with_suffix(".raw.wav")
     run_musescore("-o", raw, midi)
+    song = arrangement.song
+    origin = bar_lines(song)[0]
+    hits, melody = (
+        [song.seconds(n.start - origin) / speed for n in arrangement.notes if n.role == role]
+        for role in (HIT, MELODY)
+    )
+    if hits:
+        track = load_audio(raw, AUDIO_RATE)
+        wavfile.write(raw, AUDIO_RATE, add_hits(track, hits, melody, AUDIO_RATE))
     loudness = ["-af", "loudnorm=I=-18:TP=-3"]
-    run_ffmpeg("-i", raw, "-ac", 1, "-ar", 44100, *loudness, "-b:a", "192k", target)
+    run_ffmpeg("-i", raw, "-ac", 1, "-ar", AUDIO_RATE, *loudness, "-b:a", "192k", target)
     raw.unlink()
+
+
+def render_tab_pdf(arrangement, musicxml):
+    count = sum(note.role == HIT for note in arrangement.notes)
+    if not count:
+        render_pdf(musicxml)
+        return
+
+    with tempfile.TemporaryDirectory() as folder:
+        score = Path(folder) / "tab.mscx"
+        run_musescore("-o", score, musicxml)
+        content = score.read_text(encoding="utf-8")
+        content, marked = MARKED_HIT.subn(r"\g<0><dead>1</dead>", content)
+        if marked != count:
+            raise ValueError(f"MuseScore kept {marked} of the {count} percussive hits")
+        score.write_text(content, encoding="utf-8")
+        run_musescore("-o", musicxml.with_suffix(".pdf"), score)
 
 
 def write_gp5(arrangement, sheet, path):
@@ -123,6 +158,8 @@ def gp_beat(voice, item):
     for note in item.notes:
         loudness = gp.Velocities.forte if note.role == MELODY else gp.Velocities.mezzoForte
         kind = gp.NoteType.tie if item.tied_from else gp.NoteType.normal
+        if note.role == HIT:
+            kind = gp.NoteType.dead
         written = gp.Note(
             beat,
             value=note.fret,
@@ -130,7 +167,7 @@ def gp_beat(voice, item):
             string=STRING_COUNT - note.string,
             type=kind,
         )
-        written.effect.letRing = note.role != MELODY
+        written.effect.letRing = note.role in (BASS, INNER)
         beat.notes.append(written)
 
     return beat
@@ -316,6 +353,8 @@ def add_item(measure, item, staff, voice, sheet):
             element(entry, "dot")
         if note is not None and item.length < 16:
             element(entry, "stem", "up" if voice == 1 else "down")
+        if note is not None and note.role == HIT:
+            element(entry, "notehead", "x")
         element(entry, "staff", staff)
         if note is None:
             continue

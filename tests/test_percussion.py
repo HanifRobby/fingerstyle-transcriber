@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from fingerstyle_transcriber.lead_sheet import BeatGrid
-from fingerstyle_transcriber.percussion import describe_hits, find_hits
+from fingerstyle_transcriber.percussion import add_hits, describe_hits, find_hits
 from fingerstyle_transcriber.tools import SAMPLE_RATE
 
 BEAT = 0.5
@@ -50,3 +50,15 @@ def test_silence_gives_no_hits():
     samples, grid = song(4, ())
 
     assert find_hits(samples * 0, grid)["seconds"] == []
+
+
+def test_hits_are_mixed_at_their_times_below_the_melody():
+    track = np.zeros(SAMPLE_RATE * 3, dtype=np.float32)
+    track[:2000] = 0.5
+
+    mixed = add_hits(track, [1.0, 2.99], [0.0], SAMPLE_RATE)
+
+    added = np.flatnonzero(mixed != track)
+    assert added[0] == pytest.approx(SAMPLE_RATE, abs=5)
+    assert len(mixed) == len(track)
+    assert 0.05 < np.sqrt(np.mean(mixed[SAMPLE_RATE:][:660] ** 2)) < 0.5
