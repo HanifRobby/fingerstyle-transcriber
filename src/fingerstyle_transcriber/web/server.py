@@ -23,7 +23,7 @@ PAGE_FILES = {
     "/computer": ("computer.html", "text/html; charset=utf-8"),
     **{
         f"/{name}.js": (f"{name}.js", "text/javascript")
-        for name in ("page", "songs", "computer", "song", "tab", "versions", "check")
+        for name in ("page", "songs", "computer", "song", "sound", "tab", "versions", "check")
     },
     "/style.css": ("style.css", "text/css"),
 }

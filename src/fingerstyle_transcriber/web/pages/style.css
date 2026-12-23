@@ -831,6 +831,245 @@ main.versions-main {
   padding: 0 24px;
 }
 
+main.check-main {
+  max-width: none;
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.check-pan {
+  padding: 18px 24px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.check-pan-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+}
+
+.check-pan-head h1 {
+  font-size: 18px;
+}
+
+.lane {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: start;
+}
+
+.lane-name {
+  padding: 2px 12px 0 0;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.lane-name .note {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.lane-name .note span {
+  display: block;
+}
+
+.lane svg {
+  display: block;
+}
+
+.whole-scrub {
+  height: 64px;
+}
+
+.chords-grid,
+.chord-bar {
+  display: grid;
+  min-width: 0;
+}
+
+.chord-btn {
+  height: 56px;
+  min-width: 0;
+  margin: 0 2px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--pale);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.15;
+  padding: 0 2px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.chord-btn[aria-pressed="true"],
+.chord-choices .button[aria-pressed="true"],
+.chords-toggle[aria-pressed="true"] {
+  background: var(--now);
+  color: var(--onnow);
+}
+
+.chord-bar-num {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--soft);
+  line-height: 1.2;
+}
+
+.chord-btn[aria-pressed="true"] .chord-bar-num {
+  color: var(--onnow);
+}
+
+.chord-btn.changed .chord-name {
+  text-decoration: underline;
+  text-decoration-thickness: 3px;
+  text-underline-offset: 4px;
+}
+
+.check-panels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.height-panel,
+.chord-panel {
+  min-width: 0;
+  box-sizing: border-box;
+  gap: 0;
+}
+
+.height-panel {
+  flex: 3 1 480px;
+  padding: 16px 24px 12px;
+}
+
+.chord-panel {
+  flex: 2 1 380px;
+  padding: 16px 24px 16px;
+}
+
+.height-panel h2,
+.chord-panel h2 {
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.panel-sub {
+  margin: 0 0 8px;
+}
+
+.part-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 5px 0;
+}
+
+.part-info {
+  flex: 1 1 200px;
+}
+
+.chord-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.chord-choices .button {
+  min-width: 56px;
+  padding: 0 12px;
+  font-size: 15px;
+}
+
+.chord-input {
+  width: 122px;
+  min-height: 36px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  border: 1.5px solid var(--edge);
+  border-radius: 18px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.chord-input::placeholder {
+  color: var(--soft);
+  opacity: 1;
+}
+
+.chord-error {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--melody);
+}
+
+.beat-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-top: 10px;
+}
+
+.check-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  margin-top: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.check-all input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+.key-label {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+}
+
+.key-select {
+  min-height: 36px;
+  max-width: 100%;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--tint);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 @media (max-width: 700px) {
   .wide {
     display: none !important;
@@ -844,6 +1083,10 @@ main.versions-main {
   header {
     padding: 0 4px;
     gap: 6px 20px;
+  }
+
+  nav a {
+    padding: 0 13px;
   }
 
   .end {
@@ -875,8 +1118,48 @@ main.versions-main {
 
   .button,
   .drop .button,
-  nav a {
+  nav a,
+  .chord-input,
+  .key-select {
     min-width: 44px;
     min-height: 44px;
+  }
+
+  .lane {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .lane-name {
+    padding: 0;
+  }
+
+  .lane-name .note {
+    display: inline;
+    margin-left: 8px;
+  }
+
+  .lane-name .note span {
+    display: inline;
+    margin-right: 8px;
+  }
+
+  .chord-btn {
+    height: 52px;
+    padding: 0 1px;
+  }
+
+  body.check-page .player {
+    position: sticky;
+    bottom: 6px;
+    z-index: 5;
+    border: 1px solid var(--line);
+    box-shadow: 0 4px 18px rgb(0 0 0 / 0.2);
+  }
+
+  .key-label {
+    margin-left: 0;
+    width: 100%;
+    justify-content: space-between;
   }
 }

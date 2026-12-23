@@ -7,6 +7,8 @@
     <link rel="icon" href="data:,">
     <link rel="stylesheet" href="/style.css">
     <script src="/page.js"></script>
+    <script src="/song.js"></script>
+    <script src="/sound.js"></script>
     <script src="/check.js" defer></script>
   </head>
   <body class="check-page">
@@ -20,21 +22,92 @@
         <span class="note" id="song-artist" hidden></span>
       </div>
       <nav id="song-nav" aria-label="Song">
-        <a id="nav-check" aria-current="page">Check</a>
+        <a id="nav-check">Check</a>
         <a id="nav-versions">Versions</a>
         <a id="nav-tab">Tab</a>
       </nav>
       <div class="side end">
-        <button type="button" class="button round" id="theme">
+        <button type="button" class="button round raise" id="theme">
           <svg class="moon" aria-hidden="true" width="17" height="17" viewBox="0 0 18 18"><path d="M15 11.2A6.6 6.6 0 0 1 6.8 3a6.6 6.6 0 1 0 8.2 8.2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path></svg>
           <svg class="sun" aria-hidden="true" width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="9" r="3.2"></circle><path d="M9 1.5v1.2M9 15.3v1.2M1.5 9h1.2M15.3 9h1.2M3.7 3.7l.8.8M13.5 13.5l.8.8M3.7 14.3l.8-.8M13.5 4.5l.8-.8"></path></svg>
         </button>
+        <button type="button" class="button primary" id="make-tab" hidden>Make the tab</button>
+        <a class="button primary" id="open-tab" hidden>Open tab</a>
       </div>
     </header>
     <p class="alert" id="lost" role="alert" hidden></p>
     <p class="hidden-text" id="news" role="status"></p>
-    <main>
-      <p class="soft" id="line"></p>
+    <section class="sheet empty-sheet" id="empty-state" hidden></section>
+    <main class="check-main" id="check-main" hidden>
+      <section class="sheet check-pan" aria-label="What the program heard">
+        <div class="check-pan-head">
+          <h1>Does this sound like the song?</h1>
+          <p class="soft">Play the recording with the melody on top. Change what sounds wrong.</p>
+        </div>
+        <div class="lane">
+          <span class="lane-name">Whole song</span>
+          <div class="scrub whole-scrub">
+            <svg id="whole-svg" role="img" aria-label="Whole song with its sections" width="100%" height="64"></svg>
+            <input id="whole-scrub" type="range" min="0" max="1000" step="1" aria-label="Move in song">
+          </div>
+        </div>
+        <div class="lane">
+          <span class="lane-name">Chords</span>
+          <div class="chords-grid" id="chords-grid" role="group" aria-label="Chords"></div>
+        </div>
+        <div class="lane">
+          <span class="lane-name">Melody<span class="note"><span>Filled: voice</span><span>Outline: instrument</span></span></span>
+          <svg id="melody-svg" role="img" aria-label="Melody notes" width="100%" height="258"></svg>
+        </div>
+        <div class="lane">
+          <span class="lane-name">Recording</span>
+          <svg id="recording-svg" aria-hidden="true" width="100%" height="50"></svg>
+        </div>
+      </section>
+      <div class="check-panels">
+        <section class="sheet height-panel">
+          <h2>Melody height</h2>
+          <p class="note panel-sub" id="parts-summary"></p>
+          <div id="parts-list"></div>
+        </section>
+        <section class="sheet chord-panel">
+          <h2 id="chord-heading">Chord in bar 1</h2>
+          <p class="note panel-sub" id="chord-summary"></p>
+          <div class="chord-choices" id="chord-choices"></div>
+          <p class="chord-error" id="chord-error" role="alert" hidden></p>
+          <div class="beat-row" id="beat-row" hidden>
+            <span class="note">From beat</span>
+            <div class="segs" id="beat-choices" role="group" aria-label="From beat"></div>
+          </div>
+          <label class="check-all" id="change-all-label" hidden>
+            <input type="checkbox" id="change-all">
+            <span id="change-all-text"></span>
+          </label>
+        </section>
+      </div>
     </main>
+    <section class="player" id="player" aria-label="Player" hidden>
+      <div class="ctl">
+        <button type="button" class="play-button" id="play-button" aria-label="Play">
+          <svg id="play-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 20 20"><path d="M6.5 4.2v11.6L15.8 10z" fill="currentColor" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"></path></svg>
+          <svg id="pause-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" hidden><path d="M7 4.5v11M13 4.5v11" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"></path></svg>
+        </button>
+        <span class="note" id="loading-label" hidden>Loading the recording</span>
+        <div class="bar-readout">
+          <strong id="bar-label">Bar 1</strong><br>
+          <span class="note" id="time-label">0:00 of 0:00</span>
+        </div>
+        <div class="segs" id="sound-group" role="group" aria-label="Sound">
+          <button type="button" data-sound="recording" aria-pressed="false">Recording</button>
+          <button type="button" data-sound="both" aria-pressed="true">Both</button>
+          <button type="button" data-sound="melody" aria-pressed="false">Melody</button>
+        </div>
+        <button type="button" class="button chords-toggle" id="chords-toggle" aria-pressed="false">Chords</button>
+        <label class="note key-label">
+          Key
+          <select class="key-select" id="key-select"></select>
+        </label>
+      </div>
+    </section>
   </body>
 </html>
