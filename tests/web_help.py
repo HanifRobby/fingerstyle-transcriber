@@ -7,6 +7,17 @@ import numpy as np
 
 from fingerstyle_transcriber.tools import run_ffmpeg
 
+ABOUT = {
+    "title": "Song",
+    "artist": "Someone",
+    "file": "a.mp3",
+    "kind": "Audio",
+    "seconds": 20,
+    "added": "2026-12-24",
+    "state": "done",
+    "problem": None,
+}
+
 
 def write_wave(path, seconds=1):
     noise = np.random.default_rng(7).integers(-3000, 3000, 8000 * seconds, dtype="<i2")
@@ -46,6 +57,11 @@ def make_old_song(output, name, unsure=0, tab=None):
         (folder / "tab/numbers.json").write_text(json.dumps([tab]))
         (folder / "tab/tab.pdf").write_bytes(b"%PDF tab")
     return folder
+
+
+def finish(tell, folder, source, title):
+    (folder / "notation").mkdir()
+    (folder / "notation/song_beats.txt").write_text(title)
 
 
 def add_tab_page(tab):

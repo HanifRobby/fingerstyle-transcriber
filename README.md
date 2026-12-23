@@ -124,6 +124,16 @@ The same steps work without the web page.
    uv run python -m fingerstyle_transcriber.compare song.m4a output/song output/song/tab
    ```
 
+## Development
+
+The browser tests open the pages in Microsoft Edge and need MuseScore 4 and FFmpeg, but no GPU. The commands run all tests, only the browser tests, and the code check.
+
+```sh
+uv run pytest
+uv run pytest tests/e2e
+uv run ruff check
+```
+
 ## Limits
 
 - The arranger needs a song that is mostly in quarter notes, such as 4/4 or 3/4. Single irregular bars are kept, but a song in 6/8 is refused.

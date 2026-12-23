@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Thread
 
 import pytest
-from web_help import make_old_song
+from web_help import finish, make_old_song
 
 from fingerstyle_transcriber import model_files
 from fingerstyle_transcriber.arrange import main
@@ -49,11 +49,6 @@ def arranged(monkeypatch, one_thread, tmp_path):
         return json.loads((tmp_path / "tab" / TAB_DATA).read_text(encoding="utf-8"))
 
     return run
-
-
-def finish(tell, folder, source, title):
-    (folder / "notation").mkdir()
-    (folder / "notation/song_beats.txt").write_text(title)
 
 
 @pytest.fixture
