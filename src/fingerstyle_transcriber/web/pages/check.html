@@ -73,8 +73,11 @@
         <section class="sheet chord-panel">
           <h2 id="chord-heading">Chord in bar 1</h2>
           <p class="note panel-sub" id="chord-summary"></p>
-          <div class="chord-choices" id="chord-choices"></div>
-          <p class="chord-error" id="chord-error" role="alert" hidden></p>
+          <div class="chord-choices" id="chord-choices">
+            <div class="chord-buttons" id="chord-buttons"></div>
+            <input type="text" class="chord-input" id="chord-input" aria-label="Another chord" placeholder="Other, B♭7">
+          </div>
+          <p class="chord-error" id="chord-error" hidden></p>
           <div class="beat-row" id="beat-row" hidden>
             <span class="note">From beat</span>
             <div class="segs" id="beat-choices" role="group" aria-label="From beat"></div>

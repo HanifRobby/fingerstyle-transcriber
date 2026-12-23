@@ -30,7 +30,8 @@ const partsSummary = document.getElementById("parts-summary");
 const partsList = document.getElementById("parts-list");
 const chordHeading = document.getElementById("chord-heading");
 const chordSummary = document.getElementById("chord-summary");
-const chordChoices = document.getElementById("chord-choices");
+const chordButtons = document.getElementById("chord-buttons");
+const chordInput = document.getElementById("chord-input");
 const chordError = document.getElementById("chord-error");
 const beatRow = document.getElementById("beat-row");
 const beatChoices = document.getElementById("beat-choices");
@@ -47,12 +48,6 @@ const timeLabel = document.getElementById("time-label");
 const soundGroup = document.getElementById("sound-group");
 const chordsToggle = document.getElementById("chords-toggle");
 const keySelect = document.getElementById("key-select");
-
-const chordInput = document.createElement("input");
-chordInput.type = "text";
-chordInput.className = "chord-input";
-chordInput.ariaLabel = "Another chord";
-chordInput.placeholder = "Other, B\u266d7";
 
 let savedPage = null;
 let page = null;
@@ -71,7 +66,7 @@ let lastWidth = 0;
 
 let soundMode = "both";
 let chordsOn = false;
-let pendingSave = null;
+let pendingEdits = [];
 let saveRunning = false;
 let saveIdleResolvers = [];
 
@@ -82,12 +77,7 @@ let melodyPlayLine = null;
 let melodySelectedRect = null;
 let recordingPlayLine = null;
 
-class SaveError extends Error {
-  constructor(message, status) {
-    super(message);
-    this.status = status;
-  }
-}
+class SaveError extends Error {}
 
 const sound = createCheckSound({
   onTime: (now) => {
@@ -103,9 +93,7 @@ const sound = createCheckSound({
     loadingLabel.hidden = !isLoading || !page?.recording;
   },
   onLost: () => showSoundLost(true),
-  onClearLost: () => {
-    lostEl.hidden = true;
-  },
+  onClearLost: hideLost,
   onPeaksReady: () => {
     drawWholePeaks();
     drawRecordingLane();
@@ -341,38 +329,56 @@ function fitChordLabels() {
   }
 }
 
+function keepFocus(container, draw) {
+  const active = document.activeElement;
+  const key = active && container.contains(active) ? active.dataset.focusKey : null;
+  draw();
+  if (!key) {
+    return;
+  }
+  const buttons = [...container.querySelectorAll("button")];
+  const target =
+    buttons.find((button) => button.dataset.focusKey === key) ??
+    buttons.find((button) => button.ariaPressed === "true") ??
+    buttons[0];
+  target?.focus({ preventScroll: true });
+}
+
 function drawChordsLane(group) {
-  chordsGrid.style.gridTemplateColumns = `repeat(${groupSize}, minmax(0, 1fr))`;
-  const nodes = group.map((bar) => {
-    const barBox = document.createElement("div");
-    barBox.className = "chord-bar";
-    barBox.style.gridTemplateColumns = `repeat(${Math.max(1, bar.length)}, minmax(0, 1fr))`;
-    bar.chords.forEach((chord, index) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = chord.changed ? "chord-btn changed" : "chord-btn";
-      button.style.gridColumn = `${chord.at + 1} / span ${Math.max(1, chord.length)}`;
-      const isSelected = bar.number === selectedBar && chord.at === selectedChordAt;
-      button.ariaPressed = String(isSelected);
-      button.ariaLabel = `Bar ${bar.number}, ${chord.name}`;
+  keepFocus(chordsGrid, () => {
+    chordsGrid.style.gridTemplateColumns = `repeat(${groupSize}, minmax(0, 1fr))`;
+    const nodes = group.map((bar) => {
+      const barBox = document.createElement("div");
+      barBox.className = "chord-bar";
+      barBox.style.gridTemplateColumns = `repeat(${Math.max(1, bar.length)}, minmax(0, 1fr))`;
+      bar.chords.forEach((chord, index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = chord.changed ? "chord-btn changed" : "chord-btn";
+        button.dataset.focusKey = `${bar.number}:${chord.at}`;
+        button.style.gridColumn = `${chord.at + 1} / span ${Math.max(1, chord.length)}`;
+        const isSelected = bar.number === selectedBar && chord.at === selectedChordAt;
+        button.ariaPressed = String(isSelected);
+        button.ariaLabel = `Bar ${bar.number}, ${chord.name}`;
 
-      const numSpan = document.createElement("span");
-      numSpan.className = "chord-bar-num";
-      numSpan.textContent = index === 0 ? String(bar.number) : "\u00a0";
+        const numSpan = document.createElement("span");
+        numSpan.className = "chord-bar-num";
+        numSpan.textContent = index === 0 ? String(bar.number) : "\u00a0";
 
-      const nameSpan = document.createElement("span");
-      nameSpan.className = "chord-name";
-      nameSpan.textContent = chord.name;
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "chord-name";
+        nameSpan.textContent = chord.name;
 
-      button.append(numSpan, nameSpan);
-      button.addEventListener("click", () => {
-        pickChord(bar, chord);
+        button.append(numSpan, nameSpan);
+        button.addEventListener("click", () => {
+          pickChord(bar, chord);
+        });
+        barBox.append(button);
       });
-      barBox.append(button);
+      return barBox;
     });
-    return barBox;
+    chordsGrid.replaceChildren(...nodes);
   });
-  chordsGrid.replaceChildren(...nodes);
   fitChordLabels();
 }
 
@@ -561,6 +567,7 @@ function renderParts() {
     const playBtn = document.createElement("button");
     playBtn.type = "button";
     playBtn.className = "button round";
+    playBtn.dataset.focusKey = `play:${part.line}:${part.start}`;
     playBtn.ariaLabel = `Play ${name.toLowerCase()}, ${when}`;
     const icon = svgEl("svg", { "aria-hidden": "true", width: 20, height: 20, viewBox: "0 0 20 20" });
     icon.append(
@@ -593,6 +600,7 @@ function renderParts() {
     for (const [value, label] of octaveOptions) {
       const btn = document.createElement("button");
       btn.type = "button";
+      btn.dataset.focusKey = `oct:${part.line}:${part.start}:${value}`;
       btn.textContent = label;
       btn.ariaPressed = String(part.octaves === value);
       btn.addEventListener("click", () => changePartOctave(part, value));
@@ -602,7 +610,7 @@ function renderParts() {
     row.append(playBtn, info, segs);
     return row;
   });
-  partsList.replaceChildren(...rows);
+  keepFocus(partsList, () => partsList.replaceChildren(...rows));
 }
 
 function keyPlaceForBar(barNumber) {
@@ -647,6 +655,7 @@ function renderChordPanel() {
     const heardBtn = document.createElement("button");
     heardBtn.type = "button";
     heardBtn.className = "button";
+    heardBtn.dataset.focusKey = "heard";
     heardBtn.textContent = `Heard: ${chord.heard}`;
     heardBtn.ariaPressed = String(!chord.changed && chord.name === chord.heard);
     heardBtn.addEventListener("click", () => chooseChord(chord.heard));
@@ -656,12 +665,13 @@ function renderChordPanel() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "button";
+    btn.dataset.focusKey = item.name;
     btn.textContent = item.name;
     btn.ariaPressed = String(chord.name === item.name);
     btn.addEventListener("click", () => chooseChord(item.name, item.pitches));
     buttons.push(btn);
   }
-  chordChoices.replaceChildren(...buttons, chordInput);
+  keepFocus(chordButtons, () => chordButtons.replaceChildren(...buttons));
 
   const validBeats = bar.beats.filter(
     (beat) => beat.at >= chord.at && beat.at < chord.at + chord.length,
@@ -674,6 +684,7 @@ function renderChordPanel() {
       const idx = bar.beats.indexOf(beat);
       const btn = document.createElement("button");
       btn.type = "button";
+      btn.dataset.focusKey = String(beat.at);
       btn.textContent = String(idx + 1);
       btn.ariaLabel = `Beat ${idx + 1}`;
       btn.ariaPressed = String(beat.at === chosenBeatAt);
@@ -683,7 +694,7 @@ function renderChordPanel() {
       });
       return btn;
     });
-    beatChoices.replaceChildren(...beatButtons);
+    keepFocus(beatChoices, () => beatChoices.replaceChildren(...beatButtons));
     beatRow.hidden = false;
   } else {
     beatChoices.replaceChildren();
@@ -767,8 +778,16 @@ function cloneChoices(source) {
   };
 }
 
-function enqueueSave(choices, options = {}) {
-  pendingSave = { choices: cloneChoices(choices), ...options };
+function handleOffline() {
+  showLost();
+  waitUntilBack(`/api/songs/${songId}/check`, (serverPage) => {
+    savedPage = serverPage;
+    applyServerPage(serverPage);
+  });
+}
+
+function enqueueEdit(edit) {
+  pendingEdits.push(edit);
   if (!saveRunning) {
     drainSaveQueue();
   }
@@ -776,14 +795,26 @@ function enqueueSave(choices, options = {}) {
 
 async function drainSaveQueue() {
   saveRunning = true;
-  while (pendingSave) {
-    const job = pendingSave;
-    pendingSave = null;
+  let hadFailure = false;
+  while (pendingEdits.length) {
+    const batch = pendingEdits[0].fromField
+      ? [pendingEdits.shift()]
+      : [];
+    if (!batch.length) {
+      while (pendingEdits.length && !pendingEdits[0].fromField) {
+        batch.push(pendingEdits.shift());
+      }
+    }
+    let payload = cloneChoices(savedPage.choices);
+    for (const edit of batch) {
+      payload = edit.apply(payload);
+    }
+    const lastEdit = batch[batch.length - 1];
     try {
       const answer = await fetch(`/api/songs/${songId}/check`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(job.choices),
+        body: JSON.stringify(payload),
         keepalive: true,
       });
       if (!answer.ok) {
@@ -792,43 +823,47 @@ async function drainSaveQueue() {
           message = (await answer.json()).error || message;
         } catch {
         }
-        throw new SaveError(message, answer.status);
+        throw new SaveError(message);
       }
       const nextPage = await answer.json();
       savedPage = nextPage;
-      lostEl.hidden = true;
-      if (job.fromField) {
-        chordInput.value = "";
+      hideLost();
+      if (lastEdit.fromField) {
+        if (chordInput.value.trim() === lastEdit.typedValue) {
+          chordInput.value = "";
+        }
         clearChordError();
       }
-      if (!pendingSave) {
-        applyServerPage(nextPage);
-        if (job.previewAt && !sound.isPlaying()) {
-          const bar = barMap.get(job.previewAt.bar);
-          const updated = chordInBarAt(bar, job.previewAt.at);
-          if (updated) {
-            sound.playChordPreview(updated);
-          }
+      if (lastEdit.previewAt && !sound.isPlaying()) {
+        const bar = nextPage.bars.find((item) => item.number === lastEdit.previewAt.bar);
+        const updated = chordInBarAt(bar, lastEdit.previewAt.at);
+        if (updated) {
+          sound.playChordPreview(updated);
         }
       }
+      if (!pendingEdits.length) {
+        applyServerPage(nextPage);
+      }
     } catch (error) {
-      pendingSave = null;
-      applyServerPage(savedPage);
+      hadFailure = true;
       if (error instanceof SaveError) {
-        if (job.fromField) {
+        if (lastEdit.fromField) {
           chordError.textContent = error.message;
           chordError.hidden = false;
           say(error.message);
         } else {
-          lostEl.textContent = error.message;
-          lostEl.hidden = false;
+          showLost(error.message);
         }
       } else {
-        lostEl.textContent =
-          "The program is closed. Start it again, and this page continues by itself.";
-        lostEl.hidden = false;
+        pendingEdits = [];
+        applyServerPage(savedPage);
+        handleOffline();
+        break;
       }
     }
+  }
+  if (hadFailure) {
+    applyServerPage(savedPage);
   }
   saveRunning = false;
   const waiters = saveIdleResolvers;
@@ -839,24 +874,27 @@ async function drainSaveQueue() {
 }
 
 function waitForSaves() {
-  if (!saveRunning && !pendingSave) {
+  if (!saveRunning && !pendingEdits.length) {
     return Promise.resolve();
   }
   return new Promise((resolve) => saveIdleResolvers.push(resolve));
 }
 
 function changePartOctave(part, value) {
-  const nextChoices = cloneChoices(page.choices);
-  nextChoices.octaves = nextChoices.octaves.filter(
-    (item) => !(item.line === part.line && item.start === part.start),
-  );
-  nextChoices.octaves.push({ line: part.line, start: part.start, octaves: value });
+  const apply = (source) => {
+    const next = cloneChoices(source);
+    next.octaves = next.octaves.filter(
+      (item) => !(item.line === part.line && item.start === part.start),
+    );
+    next.octaves.push({ line: part.line, start: part.start, octaves: value });
+    return next;
+  };
   part.octaves = value;
-  page.choices = nextChoices;
+  page.choices = apply(page.choices);
   sound.setPage(page);
   drawMelodyLane(page.bars.slice(shownGroupStart, shownGroupStart + groupSize));
   renderParts();
-  enqueueSave(nextChoices);
+  enqueueEdit({ apply, fromField: false });
 }
 
 function applyLocalChord(bar, targetAt, newName, pitches) {
@@ -889,10 +927,9 @@ function chooseChord(name, pitches = null, fromField = false) {
   if (!bar || !current) {
     return;
   }
-  const targetAt = fromField ? chosenBeatAt : chosenBeatAt;
+  const targetAt = chosenBeatAt;
   const batchAll = changeAllBox.checked && targetAt === current.at;
-  const nextChoices = cloneChoices(page.choices);
-  const targets = [];
+  const targetPairs = [];
 
   if (batchAll) {
     const block = sectionByBar.get(bar.number);
@@ -901,38 +938,44 @@ function chooseChord(name, pitches = null, fromField = false) {
       const b = barMap.get(num);
       for (const item of b.chords) {
         if (item.name === current.name) {
-          targets.push([b, item.at]);
+          targetPairs.push([b.number, item.at]);
         }
       }
     }
   } else {
-    targets.push([bar, targetAt]);
+    targetPairs.push([bar.number, targetAt]);
   }
 
-  for (const [targetBar, at] of targets) {
-    nextChoices.chords = nextChoices.chords.filter(
-      (item) => !(item.bar === targetBar.number && item.at === at),
-    );
-    nextChoices.chords.push({ bar: targetBar.number, at, name });
-    if (!fromField) {
-      applyLocalChord(targetBar, at, name, pitches);
+  const apply = (source) => {
+    const next = cloneChoices(source);
+    for (const [barNumber, at] of targetPairs) {
+      next.chords = next.chords.filter((item) => !(item.bar === barNumber && item.at === at));
+      next.chords.push({ bar: barNumber, at, name });
     }
-  }
+    return next;
+  };
 
   changeAllBox.checked = false;
+  const previewAt = pitches ? null : { bar: bar.number, at: targetAt };
   if (!fromField) {
     clearChordError();
+    for (const [barNumber, at] of targetPairs) {
+      applyLocalChord(barMap.get(barNumber), at, name, pitches);
+    }
     selectedChordAt = targetAt;
     chosenBeatAt = targetAt;
-    page.choices = nextChoices;
+    page.choices = apply(page.choices);
+    if (pitches) {
+      sound.setPage(page);
+    }
     drawGroupLanes();
     renderChordPanel();
-    if (!sound.isPlaying()) {
+    if (pitches && !sound.isPlaying()) {
       sound.playChordPreview(chordInBarAt(bar, targetAt));
     }
-    enqueueSave(nextChoices);
+    enqueueEdit({ apply, fromField: false, previewAt });
   } else {
-    enqueueSave(nextChoices, { fromField: true, previewAt: { bar: bar.number, at: targetAt } });
+    enqueueEdit({ apply, fromField: true, typedValue: name, previewAt });
   }
 }
 
@@ -1072,11 +1115,10 @@ chordsToggle.addEventListener("click", () => {
 
 keySelect.addEventListener("change", () => {
   const nextKey = keySelect.value || null;
-  const nextChoices = cloneChoices(page.choices);
-  nextChoices.key = nextKey;
+  const apply = (source) => ({ ...cloneChoices(source), key: nextKey });
   page.key.chosen = nextKey;
-  page.choices = nextChoices;
-  enqueueSave(nextChoices);
+  page.choices = apply(page.choices);
+  enqueueEdit({ apply, fromField: false });
 });
 
 chordInput.addEventListener("keydown", (event) => {
@@ -1097,14 +1139,16 @@ makeTabButton.addEventListener("click", async () => {
         message = (await answer.json()).error || message;
       } catch {
       }
-      throw new Error(message);
+      throw new SaveError(message);
     }
     location.assign("/songs");
   } catch (error) {
     makeTabButton.disabled = false;
-    lostEl.textContent =
-      error.message || "The program is closed. Start it again, and this page continues by itself.";
-    lostEl.hidden = false;
+    if (error instanceof SaveError) {
+      showLost(error.message);
+    } else {
+      handleOffline();
+    }
   }
 });
 
