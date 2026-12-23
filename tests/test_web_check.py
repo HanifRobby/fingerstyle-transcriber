@@ -5,24 +5,13 @@ import socket
 import numpy as np
 import pytest
 from arrange_help import SOUND, write_heard_song, write_irregular_song
-from web_help import add_tab_page, ask, read_songs, write_wave
+from web_help import ABOUT, add_tab_page, ask, read_songs, write_wave
 
 from fingerstyle_transcriber import tools
 from fingerstyle_transcriber.choices import CHOICES, NO_CHOICES
 from fingerstyle_transcriber.corrections import write_corrections
 from fingerstyle_transcriber.tools import load_audio
 from fingerstyle_transcriber.web import check_page
-
-ABOUT = {
-    "title": "Song",
-    "artist": "Someone",
-    "file": "a.mp3",
-    "kind": "Audio",
-    "seconds": 20,
-    "added": "2026-12-24",
-    "state": "done",
-    "problem": None,
-}
 
 
 @pytest.fixture
