@@ -38,6 +38,9 @@ line-length = 100
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "N"]
 
+[tool.ruff.lint.pep8-naming]
+extend-ignore-names = ["do_*"]
+
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
