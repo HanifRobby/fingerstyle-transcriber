@@ -2,6 +2,7 @@ import json
 import socket
 import subprocess
 import sys
+import time
 
 import pytest
 from web_help import add_tab_page, ask, read_songs, wait_for, write_wave
@@ -44,6 +45,16 @@ def test_a_change_from_another_site_is_refused(web, origin):
 
     assert answer.status == 403
     assert read_songs(web)["queue"] == []
+
+
+def test_a_refused_upload_still_gets_its_answer(web):
+    head = f"POST /api/songs?name=a.mp3 HTTP/1.1\r\nHost: 127.0.0.1:{web.server_port}\r\n"
+    with socket.create_connection(("127.0.0.1", web.server_port), timeout=10) as client:
+        client.sendall(f"{head}Content-Length: 100000\r\n\r\n".encode() + bytes(50000))
+        time.sleep(0.2)
+        client.sendall(bytes(50000))
+
+        assert b"403" in client.recv(1000)
 
 
 def test_localhost_is_this_server_too(web):

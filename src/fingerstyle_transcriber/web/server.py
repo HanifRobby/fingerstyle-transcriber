@@ -1,4 +1,6 @@
 import json
+import socket
+from contextlib import suppress
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -13,7 +15,7 @@ from fingerstyle_transcriber.web.parts import describe_computer
 from fingerstyle_transcriber.web.results import PDF_FILES, finished_songs
 from fingerstyle_transcriber.web.song_page import describe_song_page, find_file
 from fingerstyle_transcriber.web.song_queue import QueueError, SongQueue
-from fingerstyle_transcriber.web.songs import Songs, UploadError
+from fingerstyle_transcriber.web.songs import CHUNK, Songs, UploadError
 
 ADDRESS = "127.0.0.1"
 SONG_PAGES = ("check", "tab", "versions")
@@ -74,6 +76,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.answer(self.change, changes_state=True)
+        self.drop_unread()
+
+    def drop_unread(self):
+        with suppress(OSError):
+            self.connection.shutdown(socket.SHUT_WR)
+            self.connection.settimeout(1)
+            while self.rfile.read1(CHUNK):
+                pass
 
     def answer(self, action, changes_state):
         host = self.headers.get("Host", "")
