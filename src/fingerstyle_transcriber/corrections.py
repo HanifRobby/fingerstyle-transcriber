@@ -8,6 +8,7 @@ import pretty_midi
 from mir_eval import chord as chord_labels
 
 from fingerstyle_transcriber.lead_sheet import read_grid, read_melody, read_rows
+from fingerstyle_transcriber.percussion import describe_hits, find_hits
 from fingerstyle_transcriber.tools import SAMPLE_RATE
 
 VOCAL_OCTAVES = -1
@@ -246,6 +247,8 @@ def describe_corrections(report):
                 *change["chord_notes_in_key"], *change["melody_notes_in_key"]
             )
         )
+    if "hits" in report:
+        lines.append(describe_hits(report["hits"]))
     for line in ("instrumental", "vocal"):
         times = [clock(n["start"]) for n in report["left_out_notes"] if n["line"] == line]
         if times:
@@ -319,6 +322,9 @@ def write_corrections(folder, samples, vocal=None, instrumental=None, keys=None)
         {"start": round(grid.seconds(start), 2), "pitch": pitch, "line": line}
         for start, _, pitch, line in left_out
     ]
+
+    if samples is not None:
+        report["hits"] = find_hits(samples, read_grid(folder))
 
     midi = pretty_midi.PrettyMIDI(str(model / "transcription.mid"))
     for track in midi.instruments:
