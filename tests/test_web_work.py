@@ -1,4 +1,7 @@
+import json
+
 import pytest
+from arrange_help import SOUND, write_heard_song
 
 from fingerstyle_transcriber import (
     arrange,
@@ -8,6 +11,8 @@ from fingerstyle_transcriber import (
     tools,
     transcription,
 )
+from fingerstyle_transcriber.choices import CHOICES
+from fingerstyle_transcriber.corrections import write_corrections
 from fingerstyle_transcriber.web.lead_sheet_work import make_lead_sheet
 from fingerstyle_transcriber.web.tab_work import HALF_TAB, make_tab, remove_half_tab
 
@@ -121,3 +126,59 @@ def test_a_song_that_nobody_can_play_is_refused_in_plain_words(monkeypatch, tmp_
         make_tab(lambda *_: None, tmp_path, "source", "Title", "")
 
     assert "--" not in str(error.value)
+
+
+@pytest.fixture
+def heard_song(monkeypatch, tmp_path):
+    folder = write_heard_song(tmp_path / "song")
+    write_corrections(folder, SOUND, keys=[(1, "Eb:major")])
+    choices = {"octaves": [], "chords": [{"bar": 1, "at": 0, "chord": "C:min"}], "key": None}
+    (folder / CHOICES).write_text(json.dumps(choices))
+    (folder / "tab").mkdir()
+    (folder / "tab/tab.pdf").write_text("old")
+    monkeypatch.setattr(tools, "load_audio", lambda _: SOUND)
+    monkeypatch.setattr(lead_sheet, "render_pdf", lambda score: score.with_suffix(".pdf").touch())
+    monkeypatch.setattr(compare, "write_sounds", lambda *_: None)
+    return folder
+
+
+def arrange_and(monkeypatch, work):
+    def run(args, before_writing):
+        args.output.mkdir(parents=True)
+        (args.output / "tab.pdf").write_text("new")
+        chords = (args.transcription / "notation/song_chords.txt").read_text()
+        assert "C:min" in chords.splitlines()[0]
+        work()
+
+    monkeypatch.setattr(arrange, "run", run)
+
+
+def test_the_choices_reach_the_tab_and_the_files_of_the_song(monkeypatch, heard_song):
+    arrange_and(monkeypatch, lambda: None)
+
+    make_tab(lambda *_: None, heard_song, "source", "Title", "")
+
+    assert (heard_song / "tab/tab.pdf").read_text() == "new"
+    assert (heard_song / "tab" / CHOICES).read_text() == (heard_song / CHOICES).read_text()
+    assert "C:min" in (heard_song / "notation/song_chords.txt").read_text().splitlines()[0]
+    report = json.loads((heard_song / "corrections.json").read_text())
+    assert report["keys"]["source"] == "set by hand"
+    assert (heard_song / "lead_sheet.pdf").is_file()
+    assert not (heard_song / HALF_TAB).exists()
+
+
+def test_a_failed_tab_leaves_the_song_and_its_choices_as_they_were(monkeypatch, heard_song):
+    def refuse():
+        raise arrange.NoArrangementError("too high")
+
+    def files():
+        return {p: p.read_bytes() for p in heard_song.rglob("*") if p.is_file()}
+
+    arrange_and(monkeypatch, refuse)
+    before = files()
+
+    with pytest.raises(tools.SetupError):
+        make_tab(lambda *_: None, heard_song, "source", "Title", "")
+
+    remove_half_tab(heard_song)
+    assert files() == before
