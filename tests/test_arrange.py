@@ -20,6 +20,7 @@ from fingerstyle_transcriber.arrange import (
 )
 from fingerstyle_transcriber.arrangement import (
     BASS,
+    MELODY,
     NO_CHORD,
     ArrangerSettings,
     Chord,
@@ -175,6 +176,21 @@ def test_a_line_that_alone_goes_high_is_named(vocal, instrumental, line):
     assert f"--{line}-octaves -1" in octave_hint(arrangement, {}, highest=8)
     assert octave_hint(arrangement, {line: -2}, highest=8) is None
     assert octave_hint(arrangement, {}, highest=20) is None
+
+
+@pytest.mark.parametrize(("vocal_fret", "is_named"), [(5, True), (14, True), (15, False)])
+def test_a_line_is_named_when_it_goes_clearly_higher_than_the_other(vocal_fret, is_named):
+    chord = Chord(0, 32, 0, "maj", frozenset((0, 4, 7)), 0)
+    melody = (MelodyNote(0, 8, 64), MelodyNote(16, 24, 79, "instrumental"))
+    notes = tuple(
+        SimpleNamespace(start=start, fret=fret, role=MELODY)
+        for start, fret in ((0, vocal_fret), (16, 17))
+    )
+    arrangement = SimpleNamespace(song=Song(melody, (chord,), 32, 90), notes=notes)
+
+    hint = octave_hint(arrangement, {"vocal": -1, "instrumental": 0})
+
+    assert (hint is not None and "--instrumental-octaves -1" in hint) == is_named
 
 
 @pytest.mark.parametrize(

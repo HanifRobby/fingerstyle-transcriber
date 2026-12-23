@@ -55,6 +55,7 @@ WRITTEN_OPTIONS = 5
 COMPARED_SHAPES = 3
 REASONABLE_EXTRA_COST = 0.25
 HIGH_FRET = 10
+CLEARLY_HIGHER_FRETS = 3
 LOWEST_OCTAVES = -2
 
 
@@ -282,15 +283,16 @@ def octave_hint(arrangement, octaves, highest=HIGH_FRET):
         if note.role == MELODY:
             line = lines[note.start]
             frets[line] = max(note.fret, frets.get(line, 0))
-    high = [line for line, fret in frets.items() if fret >= highest]
-    if len(high) != 1 or len(frets) != 2 or octaves.get(high[0], 0) <= LOWEST_OCTAVES:
+    if len(frets) != 2:
+        return None
+    other, line = sorted(frets, key=frets.get)
+    is_clearly_higher = frets[line] - frets[other] >= CLEARLY_HIGHER_FRETS
+    if frets[line] < highest or not is_clearly_higher or octaves.get(line, 0) <= LOWEST_OCTAVES:
         return None
 
-    line = high[0]
-    other = min(frets.values())
     return (
         f"only the {line} line goes up to fret {frets[line]}, the rest of the melody stays below "
-        f"fret {other + 1}; for an easier tab transcribe again with "
+        f"fret {frets[other] + 1}; for an easier tab transcribe again with "
         f"--score-only --{line}-octaves {octaves.get(line, 0) - 1} and arrange again"
     )
 
