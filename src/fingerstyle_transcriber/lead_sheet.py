@@ -26,7 +26,19 @@ CHORD_KINDS = {
     "maj6": "major-sixth",
     "min6": "minor-sixth",
 }
-BASS_INTERVALS = {"2": "M2", "b3": "m3", "3": "M3", "5": "P5", "b7": "m7", "7": "M7"}
+BASS_INTERVALS = {
+    "b2": "m2",
+    "2": "M2",
+    "b3": "m3",
+    "3": "M3",
+    "4": "P4",
+    "b5": "d5",
+    "5": "P5",
+    "b6": "m6",
+    "6": "M6",
+    "b7": "m7",
+    "7": "M7",
+}
 
 
 def read_rows(path):
