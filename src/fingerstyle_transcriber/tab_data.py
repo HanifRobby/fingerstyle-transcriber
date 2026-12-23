@@ -16,6 +16,7 @@ def write_tab_data(arrangement, sheet, summary, grid, folder):
         **{name: summary[name] for name in facts},
         "hand_moves": sum(summary["position_shifts_per_bar"]),
         "hits": summary["hits"],
+        "moved_phrases": summary["moved_phrases"],
         "strings": [STRING_NAMES[pitch] for pitch in reversed(sheet.guitar.tuning)],
         "hardest_bars": list(dict.fromkeys(m["bar"] for m in summary["hardest_moments"])),
         "bars": describe_bars(arrangement, sheet, grid),

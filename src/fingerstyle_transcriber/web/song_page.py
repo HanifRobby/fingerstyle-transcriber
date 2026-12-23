@@ -61,7 +61,7 @@ def describe_version(song, folder, version):
 
 def read_version(data):
     line, distance = describe_tab([data])
-    return {"line": line, "distance": distance} | {name: data[name] for name in data}
+    return {"line": line, "distance": distance, "moved_phrases": []} | data
 
 
 def name_on_disk(tab, name):

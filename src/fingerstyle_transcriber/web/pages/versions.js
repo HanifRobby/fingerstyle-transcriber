@@ -2,6 +2,8 @@ const songId = songIdFromPath();
 const listEl = document.getElementById("versions-list");
 const emptyEl = document.getElementById("empty-state");
 const audio = document.getElementById("audio");
+const DISTANCES = ["an octave", "two octaves", "three octaves"];
+const TIME_LIST = new Intl.ListFormat("en-GB", { type: "conjunction" });
 
 let activeButton = null;
 let activeLabel = "";
@@ -86,6 +88,23 @@ function findPeakBar(version) {
   return { peakIndex, peakBar: version.bars[peakIndex] ?? null };
 }
 
+function describeMoves(moves) {
+  const sentences = [];
+  if (moves.some((move) => move.line === "vocal")) {
+    sentences.push("The voice is an octave lower than in the recording.");
+  }
+  DISTANCES.forEach((distance, index) => {
+    const times = moves
+      .filter((move) => move.line === "instrumental" && move.octaves === -index - 1)
+      .map((move) => clock(move.start));
+    if (times.length) {
+      const places = TIME_LIST.format(times);
+      sentences.push(`The instrument is ${distance} lower than in the recording at ${places}.`);
+    }
+  });
+  return sentences.join(" ");
+}
+
 function buildCard(song, version, index, sharedMaxFret) {
   const card = fromTemplate("version-card");
   card.ariaLabel = version.line;
@@ -94,6 +113,9 @@ function buildCard(song, version, index, sharedMaxFret) {
   card.querySelector(".fret").textContent = String(version.highest_fret);
   card.querySelector(".moves").textContent = String(version.hand_moves);
   card.querySelector(".suggested").hidden = index > 0 || song.versions.length === 1;
+  const moved = card.querySelector(".moved");
+  moved.textContent = describeMoves(version.moved_phrases);
+  moved.hidden = !moved.textContent;
 
   const openLink = card.querySelector(".open-tab");
   openLink.href =

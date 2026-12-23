@@ -402,6 +402,8 @@ def test_a_climbing_line_is_moved_in_the_easiest_tab_only(
         {"line": "instrumental", "start": 3.0, "end": 4.0, "notes": 1, "octaves": -1}
     ]
     assert moved(tmp_path / "tab/closest") == []
+    page_data = json.loads((tmp_path / "tab/tab_data.json").read_text())
+    assert page_data["moved_phrases"] == moved(tmp_path / "tab")
     assert "instrumental line one octave down at 0:03-0:04" in capsys.readouterr().out
 
 

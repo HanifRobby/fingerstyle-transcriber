@@ -194,8 +194,20 @@ def test_one_answer_describes_both_versions_of_a_song(web):
     assert easiest["line"] == "G shapes, standard tuning, capo 4"
     assert easiest["distance"] == "1 semitone below the recording"
     assert easiest["bars"][0]["notes"][0]["fret"] == 3
+    assert easiest["moved_phrases"] == []
     assert easiest["sounds"].keys() == {"recording", "both", "guitar"}
     assert easiest["files"].keys() == {"pdf", "gp5", "musicxml", "midi", "mp3", "slow_mp3"}
+
+
+def test_a_version_names_the_phrases_that_were_moved(web):
+    row = make_tab_pages(web)
+    moved = [{"line": "instrumental", "start": 160.4, "end": 169.7, "notes": 45, "octaves": -1}]
+    file = web.songs.output / "older/tab/tab_data.json"
+    file.write_text(json.dumps(json.loads(file.read_text()) | {"moved_phrases": moved}))
+
+    page = json.loads(ask(web, "GET", f"/api/songs/{row['id']}")[1])
+
+    assert [version["moved_phrases"] for version in page["versions"]] == [moved, []]
 
 
 def test_every_link_of_a_song_gives_its_own_file(web):
