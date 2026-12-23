@@ -62,37 +62,62 @@ let mapBar = null;
 let mapLoopKey = "";
 let lastWidth = 0;
 
-const textWidths = new Map();
+const textBoxes = new Map();
 let measureSvg = null;
 let measureText = null;
 
-function measureWidth(text, size, weight) {
+function measureBox(text, size, weight) {
   const key = `${weight}:${size}:${text}`;
-  const cached = textWidths.get(key);
+  const cached = textBoxes.get(key);
   if (cached !== undefined) {
     return cached;
   }
   if (!measureSvg) {
     measureSvg = svgEl("svg", { class: "hidden-text", "aria-hidden": "true" });
-    measureText = svgEl("text", { x: 0, y: 40 });
+    measureText = svgEl("text", { x: 100, y: 40, "text-anchor": "middle" });
     measureSvg.append(measureText);
     document.body.append(measureSvg);
   }
   measureText.setAttribute("font-size", size);
   measureText.setAttribute("font-weight", weight);
   measureText.textContent = text;
-  const width = measureText.getBoundingClientRect().width;
-  textWidths.set(key, width);
-  return width;
+  const svgLeft = measureSvg.getBoundingClientRect().left + 100;
+  const box = measureText.getBoundingClientRect();
+  const extents = [svgLeft - box.left, box.right - svgLeft, box.width];
+  textBoxes.set(key, extents);
+  return extents;
 }
 
 function noteLabel(note) {
   return note.role === "hit" ? "\u00d7" : String(note.fret);
 }
 
-function noteWidth(note) {
-  const [, weight, size] = roleLook[note.role] ?? roleLook.accompaniment;
-  return measureWidth(noteLabel(note), size, weight);
+const minGap = 6.3;
+
+function pairWidth(a, b, scale = 1) {
+  const [, wa, ba] = roleLook[a.role] ?? roleLook.accompaniment;
+  const [, wb, bb] = roleLook[b.role] ?? roleLook.accompaniment;
+  const [, right] = measureBox(noteLabel(a), Math.max(18, ba * scale), wa);
+  const [left] = measureBox(noteLabel(b), Math.max(18, bb * scale), wb);
+  return right + left;
+}
+
+function chordPairWidth(prev, next, size) {
+  const [, right, full] = measureBox(prev.name, size, 700);
+  const [left] = measureBox(next.name, size, 700);
+  return (prev.at === 0 ? full : right) + left;
+}
+
+function fitScale(items, minScale) {
+  let scale = 1;
+  for (const { room, minNeed, maxNeed } of items) {
+    if (room >= maxNeed || maxNeed <= 0) {
+      continue;
+    }
+    const ratio = maxNeed <= minNeed ? room / maxNeed : minScale + ((room - minNeed) / (maxNeed - minNeed)) * (1 - minScale);
+    scale = Math.min(scale, ratio);
+  }
+  return Math.max(minScale, Math.min(1, scale));
 }
 
 function notePairs(bar) {
@@ -124,19 +149,13 @@ function fitTabLayout() {
   if (!bars.length || !width) {
     return;
   }
-  const songGap = 6;
-  const barGap = 6.2;
   let songBarWidth = 300;
   const pairsByBar = new Map();
-
   for (const bar of bars) {
     const pairs = notePairs(bar);
     pairsByBar.set(bar.number, pairs);
     for (const [a, b, frac] of pairs) {
-      const need = (noteWidth(a) / 2 + noteWidth(b) / 2 + songGap) / frac;
-      if (need > songBarWidth) {
-        songBarWidth = need;
-      }
+      songBarWidth = Math.max(songBarWidth, (pairWidth(a, b, 1) + minGap) / frac);
     }
   }
 
@@ -148,47 +167,27 @@ function fitTabLayout() {
 
   barStyles = new Map();
   for (const bar of bars) {
-    const pairs = pairsByBar.get(bar.number);
-    let noteScale = 1;
-    for (const [a, b, frac] of pairs) {
-      const halfSum = noteWidth(a) / 2 + noteWidth(b) / 2;
-      if (halfSum > 0) {
-        noteScale = Math.min(noteScale, (barWidth * frac - barGap) / halfSum);
-      }
-    }
-    noteScale = Math.max(18 / 29, Math.min(1, noteScale));
+    const noteItems = pairsByBar.get(bar.number).map(([a, b, frac]) => ({
+      room: barWidth * frac - minGap,
+      minNeed: pairWidth(a, b, 18 / 29),
+      maxNeed: pairWidth(a, b, 1),
+    }));
+    const noteScale = fitScale(noteItems, 18 / 29);
 
-    if (noteScale < 1 && noteScale > 18 / 29) {
-      for (let pass = 0; pass < 4; pass++) {
-        const tight = pairs.some(([a, b, frac]) => {
-          const [, wa, ba] = roleLook[a.role] ?? roleLook.accompaniment;
-          const [, wb, bb] = roleLook[b.role] ?? roleLook.accompaniment;
-          const wA = measureWidth(noteLabel(a), Math.max(18, ba * noteScale), wa);
-          const wB = measureWidth(noteLabel(b), Math.max(18, bb * noteScale), wb);
-          return barWidth * frac - (wA + wB) / 2 < 6.6;
-        });
-        if (!tight) {
-          break;
-        }
-        noteScale = Math.max(18 / 29, noteScale * 0.97);
-      }
-    }
-
-    let chordScale = 1;
     const chords = [...bar.chords].sort((a, b) => a.at - b.at);
+    const chordItems = [];
     for (let index = 1; index < chords.length; index++) {
       const prev = chords[index - 1];
       const next = chords[index];
       const x0 = prev.at === 0 ? 34 : barWidth * (0.075 + (0.9 * prev.at) / Math.max(1, bar.length));
       const x1 = barWidth * (0.075 + (0.9 * next.at) / Math.max(1, bar.length));
-      const w0 = measureWidth(prev.name, 18, 700);
-      const w1 = measureWidth(next.name, 18, 700);
-      const span = (prev.at === 0 ? w0 : w0 / 2) + w1 / 2;
-      if (span > 0) {
-        chordScale = Math.min(chordScale, (x1 - x0 - barGap) / span);
-      }
+      chordItems.push({
+        room: x1 - x0 - minGap,
+        minNeed: chordPairWidth(prev, next, 13),
+        maxNeed: chordPairWidth(prev, next, 18),
+      });
     }
-    const chordSize = Math.max(13, Math.min(18, 18 * chordScale));
+    const chordSize = 18 * fitScale(chordItems, 13 / 18);
     barStyles.set(bar.number, { noteScale, chordSize });
   }
 }
@@ -827,7 +826,7 @@ function refreshFontLayout() {
   if (!bars.length) {
     return;
   }
-  textWidths.clear();
+  textBoxes.clear();
   fitTabLayout();
   renderBars(true);
 }
