@@ -1,4 +1,6 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from xml.etree import ElementTree
 
 import guitarpro
@@ -7,13 +9,18 @@ import pytest
 
 from fingerstyle_transcriber.arrange import (
     check_meter,
+    closest_to_recording,
+    describe_tab,
     explain_failure,
+    main,
     octave_hint,
     pickup_start,
+    rank_options,
     read_song,
 )
 from fingerstyle_transcriber.arrangement import (
     BASS,
+    MELODY,
     NO_CHORD,
     ArrangerSettings,
     Chord,
@@ -31,6 +38,13 @@ from fingerstyle_transcriber.tab_export import (
     write_midi,
     write_musicxml,
 )
+
+
+@pytest.fixture
+def one_thread(monkeypatch):
+    monkeypatch.setattr(
+        "fingerstyle_transcriber.arrange.worker_pool", lambda: ThreadPoolExecutor(1)
+    )
 
 
 @pytest.fixture
@@ -67,6 +81,13 @@ def test_instrumental_fills_the_beats_without_vocals(transcription):
     song, _, _ = read_song(transcription)
 
     assert [(n.start, n.pitch) for n in song.melody] == [(12, 62), (16, 74), (30, 65), (32, 70)]
+
+
+def test_equal_neighbouring_sections_are_merged(transcription):
+    sections = "0\t1\tintro\n1\t3\tverse\n3\t5\tverse"
+    (transcription / "notation/song_structures.txt").write_text(sections, encoding="utf-8")
+
+    assert read_song(transcription)[2] == ((0, "Intro"), (16, "Verse"))
 
 
 def test_a_range_of_bars_keeps_its_numbers_and_pickup(transcription):
@@ -157,6 +178,21 @@ def test_a_line_that_alone_goes_high_is_named(vocal, instrumental, line):
     assert octave_hint(arrangement, {}, highest=20) is None
 
 
+@pytest.mark.parametrize(("vocal_fret", "is_named"), [(5, True), (14, True), (15, False)])
+def test_a_line_is_named_when_it_goes_clearly_higher_than_the_other(vocal_fret, is_named):
+    chord = Chord(0, 32, 0, "maj", frozenset((0, 4, 7)), 0)
+    melody = (MelodyNote(0, 8, 64), MelodyNote(16, 24, 79, "instrumental"))
+    notes = tuple(
+        SimpleNamespace(start=start, fret=fret, role=MELODY)
+        for start, fret in ((0, vocal_fret), (16, 17))
+    )
+    arrangement = SimpleNamespace(song=Song(melody, (chord,), 32, 90), notes=notes)
+
+    hint = octave_hint(arrangement, {"vocal": -1, "instrumental": 0})
+
+    assert (hint is not None and "--instrumental-octaves -1" in hint) == is_named
+
+
 @pytest.mark.parametrize(
     ("notes", "failure"),
     [
@@ -167,14 +203,117 @@ def test_a_line_that_alone_goes_high_is_named(vocal, instrumental, line):
         ),
     ],
 )
-def test_a_failed_search_names_the_moment_and_the_cause(monkeypatch, notes, failure):
-    monkeypatch.setattr(
-        "fingerstyle_transcriber.arrange.worker_pool", lambda: ThreadPoolExecutor(1)
-    )
+def test_a_failed_search_names_the_moment_and_the_cause(one_thread, notes, failure):
     chord = Chord(0, 16, 0, NO_CHORD, frozenset(), 0)
     song = Song(tuple(MelodyNote(*note) for note in notes), (chord,), 16, 90)
 
     assert failure in explain_failure(song, [(STANDARD_TUNING, 0, 0)])
+
+
+def test_a_shape_that_fails_at_its_lowest_capo_is_tried_higher(monkeypatch, one_thread):
+    def fake_arrange(song, option):
+        _, capo, transpose = option
+        works = transpose == capo or option == (STANDARD_TUNING, 5, 3)
+        return SimpleNamespace(cost=10 + capo) if works else None
+
+    monkeypatch.setattr("fingerstyle_transcriber.arrange.arrange_option", fake_arrange)
+    options = [(STANDARD_TUNING, capo, capo + offset) for capo in range(8) for offset in (0, -2)]
+
+    ranking = [option for _, option in rank_options(None, options)]
+
+    assert ranking[0] == (STANDARD_TUNING, 0, 0)
+    assert (STANDARD_TUNING, 5, 3) in ranking
+
+
+@pytest.mark.parametrize(
+    ("ranked", "closest"),
+    [
+        ([(100, 0, -6), (105, 2, -4), (110, 0, -4), (115, 0, -3), (130, 0, 0)], (0, -3)),
+        ([(100, 0, -6), (105, 2, -4), (119, 0, -5)], (0, -5)),
+    ],
+)
+def test_the_second_tab_is_another_shape_closer_to_the_recording(ranked, closest):
+    ranking = [
+        (SimpleNamespace(cost=cost), (STANDARD_TUNING, capo, transpose))
+        for cost, capo, transpose in ranked
+    ]
+
+    assert closest_to_recording(ranking)[1] == (STANDARD_TUNING, *closest)
+    assert closest_to_recording(ranking[:2]) is None
+
+
+def test_a_second_tab_from_an_earlier_run_is_named(
+    monkeypatch, capsys, one_thread, transcription, tmp_path
+):
+    for name in ("require_musescore", "require_ffmpeg", "render_tab_pdf", "render_audio"):
+        monkeypatch.setattr(f"fingerstyle_transcriber.arrange.{name}", lambda *_: None)
+    options = ["--tuning", "standard", "--capo", "0", "--transpose", "0"]
+    command = ["arrange", str(transcription), str(tmp_path / "tab"), *options]
+    monkeypatch.setattr("sys.argv", command)
+
+    main()
+    first_run = capsys.readouterr().out
+    (tmp_path / "tab/closest").mkdir()
+    main()
+
+    assert "earlier run" not in first_run
+    assert "closest is from an earlier run" in capsys.readouterr().out
+
+
+def test_hits_of_the_recording_can_be_turned_off(
+    monkeypatch, capsys, one_thread, transcription, tmp_path
+):
+    for name in ("require_musescore", "require_ffmpeg", "render_tab_pdf", "render_audio"):
+        monkeypatch.setattr(f"fingerstyle_transcriber.arrange.{name}", lambda *_: None)
+    options = ["--tuning", "standard", "--capo", "0", "--transpose", "0"]
+
+    def arranged(folder, *more):
+        command = ["arrange", str(transcription), str(tmp_path / folder), *options, *more]
+        monkeypatch.setattr("sys.argv", command)
+        main()
+        files = {f.suffix: f.read_bytes() for f in (tmp_path / folder).glob(f"{folder}.*")}
+        summary = json.loads((tmp_path / folder / "numbers.json").read_text())[0]
+        recording = json.loads((tmp_path / folder / "recording.json").read_text())
+        return files, summary["hits"], recording["hits"]
+
+    without_data = arranged("tab")
+    report = {"hits": {"backbeat": True, "seconds": [1.5, 3.5]}}
+    (transcription / "corrections.json").write_text(json.dumps(report), encoding="utf-8")
+    (tmp_path / "tab").rename(tmp_path / "before")
+    turned_off = arranged("tab", "--no-hits")
+    (tmp_path / "tab").rename(tmp_path / "off")
+    with_data = arranged("tab")
+
+    assert without_data[1:] == turned_off[1:] == (0, [])
+    assert without_data[0] == turned_off[0]
+    assert with_data[1:] == (1, [3.5])
+    assert b"-X-" in with_data[0][".txt"]
+    assert "percussive hits: 1 (" in capsys.readouterr().out
+
+
+def test_a_tab_states_its_distance_to_the_recording():
+    summary = {
+        "tuning": "standard tuning",
+        "capo": 1,
+        "transpose": -3,
+        "shapes": "C major shapes",
+        "capo_matching_recording": 4,
+        "highest_fret": 9,
+        "position_shifts_per_bar": [1, 2],
+        "hits": 28,
+        "hits_on_hand_shifts": 3,
+        "stray_hits_left_out": 0,
+    }
+    stray = {"hits": 0, "hits_on_hand_shifts": 0, "stray_hits_left_out": 2}
+
+    assert describe_tab("easiest", summary) == (
+        "easiest: standard tuning, capo 1, C major shapes, 3 semitones below the recording "
+        "(capo 4 matches it), highest fret 9, 3 position shifts, "
+        "percussive hits: 28 (3 on a hand shift)"
+    )
+    assert describe_tab("easiest", summary | stray).endswith(
+        "percussive hits: 0 (2 left out, fewer than one per 8 bars)"
+    )
 
 
 def test_the_last_chord_lasts_until_the_end_of_the_last_bar(transcription):

@@ -4,8 +4,10 @@ from xml.etree import ElementTree
 import guitarpro
 import pytest
 
+from fingerstyle_transcriber import tab_export
 from fingerstyle_transcriber.arrangement import (
     BASS,
+    HIT,
     MELODY,
     Arrangement,
     ArrangerSettings,
@@ -14,6 +16,7 @@ from fingerstyle_transcriber.arrangement import (
     MelodyNote,
     Song,
     arrange,
+    with_hits,
 )
 from fingerstyle_transcriber.fretboard import DROP_D_TUNING, STANDARD_TUNING, Guitar
 from fingerstyle_transcriber.notation import (
@@ -25,7 +28,13 @@ from fingerstyle_transcriber.notation import (
     system_starts,
     voice_items,
 )
-from fingerstyle_transcriber.tab_export import read_gp5, read_musicxml, write_gp5, write_musicxml
+from fingerstyle_transcriber.tab_export import (
+    read_gp5,
+    read_musicxml,
+    render_tab_pdf,
+    write_gp5,
+    write_musicxml,
+)
 
 C_MAJOR = Chord(-4, 16, 0, "maj", frozenset({0, 4, 7}), 0)
 G_OVER_B = Chord(16, 32, 7, "maj", frozenset({7, 11, 2}), 11)
@@ -118,6 +127,50 @@ def test_similar_ties_on_one_string_keep_their_frets(tmp_path):
     assert read_gp5(tmp_path / "tab.gp5") == expected_notes(arrangement)
 
 
+@pytest.fixture
+def tab_with_a_hit():
+    song = replace(SONG, hits=(28,))
+    return with_hits(arrange(song, Guitar(), ArrangerSettings()))
+
+
+def test_a_hit_is_a_dead_note_in_every_format(tmp_path, tab_with_a_hit):
+    sheet = Sheet("Example", Guitar(), (Key(0, 0, "major"),))
+    write_gp5(tab_with_a_hit, sheet, tmp_path / "tab.gp5")
+    write_musicxml(tab_with_a_hit, sheet, tmp_path / "tab.musicxml")
+    track = guitarpro.parse(str(tmp_path / "tab.gp5")).tracks[0]
+    beats = [beat for bar in track.measures for voice in bar.voices for beat in voice.beats]
+    score = ElementTree.parse(tmp_path / "tab.musicxml")
+    expected = expected_notes(tab_with_a_hit)
+
+    assert sum(note.role == HIT for note in tab_with_a_hit.notes) == 1
+    assert [note.type.name for beat in beats for note in beat.notes].count("dead") == 1
+    assert [node.text for node in score.iter("notehead")] == ["x", "x"]
+    assert ascii_tab(tab_with_a_hit, sheet).count("-X-") == 1
+    assert read_gp5(tmp_path / "tab.gp5") == expected
+    assert read_musicxml(tmp_path / "tab.musicxml", 0) == expected
+
+
+@pytest.mark.parametrize("kept", [1, 0])
+def test_the_pdf_marks_every_hit_or_fails(monkeypatch, tmp_path, tab_with_a_hit, kept):
+    printed = []
+
+    def fake_musescore(_, target, source):
+        if target.suffix == ".mscx":
+            hit = "<head>cross</head>\n<fret>0</fret>\n<string>4</string>"
+            target.write_text(f"<Note><head>cross</head></Note><Note>{hit * kept}</Note>")
+        else:
+            printed.append(source.read_text())
+
+    monkeypatch.setattr(tab_export, "run_musescore", fake_musescore)
+
+    if kept:
+        render_tab_pdf(tab_with_a_hit, tmp_path / "tab.musicxml")
+        assert printed[0].count("<dead>1</dead>") == 1
+    else:
+        with pytest.raises(ValueError, match="0 of the 1"):
+            render_tab_pdf(tab_with_a_hit, tmp_path / "tab.musicxml")
+
+
 def test_guitar_pro_names_every_chord(tmp_path):
     arrangement = arrange(SONG, Guitar(), ArrangerSettings())
     write_gp5(arrangement, Sheet("Example", Guitar(), (Key(0, 0, "major"),)), tmp_path / "tab.gp5")
@@ -145,6 +198,29 @@ def test_key_changes_and_sections_reach_every_format(tmp_path):
     assert [node.get("number") for node in score.iter("measure")] == ["6", "7", "8"]
     assert "[Chorus] G major shapes, sounds in G major" in tab
     assert "Bar 8" in tab
+
+
+def test_the_artist_reaches_every_format(tmp_path):
+    arrangement = arrange(SONG, Guitar(), ArrangerSettings())
+    sheet = Sheet("Example", Guitar(), (Key(0, 0, "major"),), artist="Somebody")
+    write_gp5(arrangement, sheet, tmp_path / "tab.gp5")
+    write_musicxml(arrangement, sheet, tmp_path / "tab.musicxml")
+
+    assert guitarpro.parse(str(tmp_path / "tab.gp5")).artist == "Somebody"
+    assert ElementTree.parse(tmp_path / "tab.musicxml").findtext("*/creator") == "Somebody"
+    assert ascii_tab(arrangement, sheet).startswith("Example\nSomebody\n")
+
+
+def test_shapes_are_stated_only_when_they_change():
+    keys = (Key(0, 0, "major"), Key(48, 7, "major"), Key(64, 7, "major"))
+    sheet = Sheet("Example", Guitar(), keys, ((0, "Verse"), (16, "Chorus"), (64, "Outro")))
+
+    assert sheet.headings == {
+        0: ("Verse", "C major shapes, sounds in C major"),
+        16: ("Chorus", None),
+        48: (None, "G major shapes, sounds in G major"),
+        64: ("Outro", None),
+    }
 
 
 def test_ascii_tab_states_the_capo_and_aligns_the_strings():

@@ -5,7 +5,7 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
 from functools import partial
-from itertools import product
+from itertools import chain, product
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +13,8 @@ from mir_eval import chord as chord_labels
 from music21 import pitch
 
 from fingerstyle_transcriber.arrangement import (
+    BARS_PER_HIT,
+    HIT,
     MELODY,
     NO_CHORD,
     STEPS_PER_BEAT,
@@ -22,9 +24,14 @@ from fingerstyle_transcriber.arrangement import (
     Song,
     arrange,
     blocked_events,
+    count_hits,
+    hits_on_hand_shifts,
+    with_every_hit,
+    with_hits,
+    without_empty_end,
 )
 from fingerstyle_transcriber.fretboard import DROP_D_TUNING, STANDARD_TUNING, Guitar
-from fingerstyle_transcriber.lead_sheet import read_grid, read_melody, read_rows, render_pdf
+from fingerstyle_transcriber.lead_sheet import read_grid, read_melody, read_rows
 from fingerstyle_transcriber.notation import TUNING_NAMES, Key, Sheet, ascii_tab, expected_notes
 from fingerstyle_transcriber.playability import bar_and_beat, find_violations, measure
 from fingerstyle_transcriber.tab_export import (
@@ -32,6 +39,7 @@ from fingerstyle_transcriber.tab_export import (
     read_gp5,
     read_musicxml,
     render_audio,
+    render_tab_pdf,
     write_gp5,
     write_midi,
     write_musicxml,
@@ -44,7 +52,10 @@ TRANSPOSITIONS = range(-7, 13)
 SLOW_SPEED = 0.6
 WORKERS = 6
 WRITTEN_OPTIONS = 5
+COMPARED_SHAPES = 3
+REASONABLE_EXTRA_COST = 0.25
 HIGH_FRET = 10
+CLEARLY_HIGHER_FRETS = 3
 LOWEST_OCTAVES = -2
 
 
@@ -104,10 +115,13 @@ def read_song(folder, first_bar=1, last_bar=None):
     for start, name in read_marks("notation/song_keys.txt"):
         tonic, mode = name.split(":")
         keys.append(Key(start, pitch.Pitch(tonic.replace("b", "-")).pitchClass, mode))
-    sections = [
-        (start, name.capitalize()) for start, name in read_marks("notation/song_structures.txt")
-    ]
+    sections = []
+    for start, name in read_marks("notation/song_structures.txt"):
+        if not sections or sections[-1][1] != name.capitalize():
+            sections.append((start, name.capitalize()))
 
+    hit_times = read_report(folder).get("hits", {}).get("seconds", ())
+    hits = [grid.sixteenth(time) - origin for time in hit_times]
     song = Song(
         tuple(note for note in melody if first <= note.start < end),
         tuple(chords),
@@ -117,8 +131,14 @@ def read_song(folder, first_bar=1, last_bar=None):
         origin,
         bars,
         meters,
+        tuple(hit for hit in hits if 0 <= hit < end),
     )
     return song, tuple(keys), tuple(sections)
+
+
+def read_report(transcription):
+    source = transcription / "corrections.json"
+    return json.loads(source.read_text(encoding="utf-8")) if source.is_file() else {}
 
 
 def check_meter(meters):
@@ -175,11 +195,41 @@ def explain_failure(song, options):
     )
 
 
+def shape(option):
+    tuning, capo, transpose = option
+    return tuning, transpose - capo
+
+
 def rank_options(song, options):
+    shapes = {}
+    for option in sorted(options, key=lambda option: option[1]):
+        shapes.setdefault(shape(option), []).append(option)
+
     with worker_pool() as pool:
-        arrangements = pool.map(partial(arrange_option, song), options)
-        playable = [(a, o) for a, o in zip(arrangements, options, strict=True) if a]
-    return sorted(playable, key=lambda pair: pair[0].cost)
+
+        def find_playable(tried):
+            arrangements = pool.map(partial(arrange_option, song), tried)
+            return [(a, o) for a, o in zip(arrangements, tried, strict=True) if a]
+
+        ranking = by_cost(find_playable([capos[0] for capos in shapes.values()]))
+        settled = {shape(option) for _, option in ranking[COMPARED_SHAPES:]}
+        others = [capos[1:] for key, capos in shapes.items() if key not in settled]
+        return by_cost(ranking + find_playable(list(chain.from_iterable(others))))
+
+
+def closest_to_recording(ranking):
+    easiest, _ = ranking[0]
+    limit = easiest.cost + REASONABLE_EXTRA_COST * abs(easiest.cost)
+    best_of_shape = {}
+    for choice in ranking:
+        if choice[0].cost <= limit:
+            best_of_shape.setdefault(shape(choice[1]), choice)
+    closest = min(best_of_shape.values(), key=lambda choice: abs(choice[1][2]))
+    return None if closest is ranking[0] else closest
+
+
+def by_cost(ranking):
+    return sorted(ranking, key=lambda pair: pair[0].cost)
 
 
 def export(arrangement, sheet, folder):
@@ -196,11 +246,11 @@ def export(arrangement, sheet, folder):
     if read_musicxml(musicxml, arrangement.guitar.capo) != expected:
         raise ValueError(f"{musicxml} does not match the arrangement")
 
-    render_pdf(musicxml)
+    render_tab_pdf(arrangement, musicxml)
     for name, speed in ((stem, 1.0), (f"{stem}_slow", SLOW_SPEED)):
         midi = folder / f"{name}.mid"
         write_midi(arrangement, midi, speed)
-        render_audio(midi, midi.with_suffix(".mp3"))
+        render_audio(arrangement, midi, midi.with_suffix(".mp3"), speed)
 
 
 def recorded_notes(arrangement, grid):
@@ -213,17 +263,16 @@ def recorded_notes(arrangement, grid):
             VELOCITIES[note.role],
         )
         for note in arrangement.notes
+        if note.role != HIT
     ]
 
 
 def read_octaves(transcription):
-    source = transcription / "corrections.json"
-    if not source.is_file():
-        return {}
-    report = json.loads(source.read_text(encoding="utf-8"))
+    report = read_report(transcription)
     return {
         line: max((phrase["octaves"] for phrase in report[line]["phrases"]), default=0)
         for line in ("vocal", "instrumental")
+        if line in report
     }
 
 
@@ -234,15 +283,16 @@ def octave_hint(arrangement, octaves, highest=HIGH_FRET):
         if note.role == MELODY:
             line = lines[note.start]
             frets[line] = max(note.fret, frets.get(line, 0))
-    high = [line for line, fret in frets.items() if fret >= highest]
-    if len(high) != 1 or len(frets) != 2 or octaves.get(high[0], 0) <= LOWEST_OCTAVES:
+    if len(frets) != 2:
+        return None
+    other, line = sorted(frets, key=frets.get)
+    is_clearly_higher = frets[line] - frets[other] >= CLEARLY_HIGHER_FRETS
+    if frets[line] < highest or not is_clearly_higher or octaves.get(line, 0) <= LOWEST_OCTAVES:
         return None
 
-    line = high[0]
-    other = min(frets.values())
     return (
         f"only the {line} line goes up to fret {frets[line]}, the rest of the melody stays below "
-        f"fret {other + 1}; for an easier tab transcribe again with "
+        f"fret {frets[other] + 1}; for an easier tab transcribe again with "
         f"--score-only --{line}-octaves {octaves.get(line, 0) - 1} and arrange again"
     )
 
@@ -250,7 +300,13 @@ def octave_hint(arrangement, octaves, highest=HIGH_FRET):
 def write_recording(choice, transcription, folder):
     arrangement, (_, _, transpose) = choice
     grid = read_grid(transcription)
-    content = {"transpose": transpose, "notes": recorded_notes(arrangement, grid)}
+    first = arrangement.song.recording_step
+    hits = [grid.seconds(note.start + first) for note in arrangement.notes if note.role == HIT]
+    content = {
+        "transpose": transpose,
+        "notes": recorded_notes(arrangement, grid),
+        "hits": hits,
+    }
     (folder / "recording.json").write_text(json.dumps(content), encoding="utf-8")
 
 
@@ -262,19 +318,29 @@ def bar_range(text):
 
 
 def describe(arrangement, option, sheet):
+    hits = count_hits(arrangement)
+    stray_hits = 0 if hits else count_hits(with_every_hit(arrangement))
+    shifted_hits = hits_on_hand_shifts(arrangement)
+    notes = tuple(note for note in arrangement.notes if note.role != HIT)
+    arrangement = replace(arrangement, notes=notes)
     limits = ArrangerSettings().limits
     violations = find_violations(arrangement, limits)
     song = arrangement.song
     tuning, capo, transpose = option
-    starts = [start for start, _ in sheet.sections]
-    spans = zip(sheet.sections, [*starts[1:], song.end], strict=True)
+    sections = [section for section in sheet.sections if section[0] < song.end]
+    starts = [start for start, _ in sections]
+    spans = zip(sections, [*starts[1:], song.end], strict=True)
 
     return {
         "tuning": TUNING_NAMES[tuning],
         "capo": capo,
         "transpose": transpose,
+        "capo_matching_recording": capo - transpose if capo - transpose in CAPOS else None,
         "shapes": sheet.shape_statement(0),
         "cost": round(arrangement.cost, 1),
+        "hits": hits,
+        "hits_on_hand_shifts": shifted_hits,
+        "stray_hits_left_out": stray_hits,
         **measure(arrangement, violations, min(0, song.melody[0].start), song.end, hardest=5),
         "sections": [
             {"name": name, **measure(arrangement, violations, start, end)}
@@ -283,14 +349,36 @@ def describe(arrangement, option, sheet):
     }
 
 
+def describe_tab(name, summary):
+    distance, matching = summary["transpose"], summary["capo_matching_recording"]
+    side = "above" if distance > 0 else "below"
+    match = "no capo" if matching is None else f"capo {matching}"
+    unit = "semitone" if abs(distance) == 1 else "semitones"
+    place = f"{abs(distance)} {unit} {side} the recording ({match} matches it)"
+    if distance == 0:
+        place = "at the pitch of the recording"
+    hits, moving = summary["hits"], summary["hits_on_hand_shifts"]
+    percussion = f"percussive hits: {hits}" + (f" ({moving} on a hand shift)" if hits else "")
+    if stray := summary["stray_hits_left_out"]:
+        percussion += f" ({stray} left out, fewer than one per {BARS_PER_HIT} bars)"
+    return (
+        f"{name}: {summary['tuning']}, capo {summary['capo']}, {summary['shapes']}, {place}, "
+        f"highest fret {summary['highest_fret']}, "
+        f"{sum(summary['position_shifts_per_bar'])} position shifts, "
+        f"{percussion}"
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(prog="fingerstyle_transcriber.arrange")
     parser.add_argument("transcription", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--bars", type=bar_range, default=(1, None), metavar="FIRST-LAST")
     parser.add_argument("--title", default="Fingerstyle arrangement")
+    parser.add_argument("--artist", default="")
     parser.add_argument("--tuning", choices=TUNINGS)
     parser.add_argument("--capo", type=int, choices=CAPOS)
+    parser.add_argument("--no-hits", action="store_true", help="leave out the percussive hits")
     parser.add_argument("--transpose", type=int, choices=TRANSPOSITIONS)
     args = parser.parse_args()
 
@@ -306,6 +394,8 @@ def run(args):
     song, keys, sections = read_song(args.transcription, *args.bars)
     if not song.melody:
         raise ValueError("these bars have no melody")
+    if args.no_hits:
+        song = replace(song, hits=())
     require_musescore()
     require_ffmpeg()
 
@@ -314,29 +404,49 @@ def run(args):
     transpositions = TRANSPOSITIONS if args.transpose is None else [args.transpose]
     options = list(product(tunings, capos, transpositions))
     if len(options) > 1:
-        print(f"comparing {len(options)} options, this can take several minutes", flush=True)
+        print(f"comparing {len(set(map(shape, options)))} hand shapes, please wait", flush=True)
     ranking = rank_options(song, options)
     if not ranking:
         raise ValueError(explain_failure(song, options))
 
-    best = ranking[:WRITTEN_OPTIONS]
-    sheets = [
-        Sheet(args.title, a.guitar, tuple(key.transposed(option[2]) for key in keys), sections)
-        for a, option in best
-    ]
-    print(f"{len(ranking)} of {len(options)} options can be played")
-    export(ranking[0][0], sheets[0], args.output)
-    write_recording(ranking[0], args.transcription, args.output)
-    summaries = [describe(*pair, sheet) for pair, sheet in zip(best, sheets, strict=True)]
-    numbers = args.output / "numbers.json"
-    numbers.write_text(json.dumps(summaries, indent=2), encoding="utf-8")
+    print(f"{len({shape(option) for _, option in ranking})} hand shapes can be played")
 
-    for summary in summaries[:3]:
-        print("{tuning}, capo {capo}, {shapes}, cost {cost}".format(**summary))
-    hint = octave_hint(ranking[0][0], read_octaves(args.transcription))
+    def write_tab(choices, folder):
+        arrangements = [(with_hits(without_empty_end(a)), option) for a, option in choices]
+        sheets = [
+            Sheet(
+                args.title,
+                arrangement.guitar,
+                tuple(key.transposed(transpose) for key in keys),
+                sections,
+                args.artist,
+            )
+            for arrangement, (_, _, transpose) in arrangements
+        ]
+        export(arrangements[0][0], sheets[0], folder)
+        write_recording(arrangements[0], args.transcription, folder)
+        summaries = [
+            describe(*pair, sheet) for pair, sheet in zip(arrangements, sheets, strict=True)
+        ]
+        numbers = folder / "numbers.json"
+        numbers.write_text(json.dumps(summaries, indent=2), encoding="utf-8")
+        return summaries[0]
+
+    easiest, closest = ranking[0], closest_to_recording(ranking)
+    print(describe_tab("easiest", write_tab(ranking[:WRITTEN_OPTIONS], args.output)))
+    hint = octave_hint(easiest[0], read_octaves(args.transcription))
     if hint:
         print(hint)
     print(args.output.resolve())
+
+    folder = args.output / "closest"
+    if closest:
+        print(describe_tab("closest to the recording", write_tab([closest], folder)))
+        print(folder.resolve())
+    elif len(options) > 1:
+        print("no other hand shape is closer to the recording and still about as easy")
+    if not closest and folder.is_dir():
+        print(f"{folder.resolve()} is from an earlier run, not from this one")
 
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+import gc
 import json
 import time
 
@@ -9,6 +10,7 @@ from fingerstyle_transcriber.tools import SetupError
 MODEL = "m-a-p/SheetSage2"
 MODEL_REVISION = "fc5537d158e6045d5f45b3410c831fce638ca4c1"
 NEEDED_VRAM_MIB = 3700
+OUT_OF_MEMORY = "the GPU ran out of memory; close other programs that use it and try again"
 
 
 def require_gpu():
@@ -24,13 +26,17 @@ def require_gpu():
 
 
 def load_model():
+    require_gpu()
     try:
-        return AutoModel.from_pretrained(
+        model = AutoModel.from_pretrained(
             MODEL,
             revision=MODEL_REVISION,
             trust_remote_code=True,
             token=False,
         )
+        return model.to("cuda")
+    except torch.cuda.OutOfMemoryError as error:
+        raise SetupError(OUT_OF_MEMORY) from error
     except (OSError, MemoryError) as error:
         raise SetupError(
             f"the model could not be loaded ({str(error).splitlines()[0]}); check the internet "
@@ -38,18 +44,17 @@ def load_model():
         ) from error
 
 
-def transcribe(audio, output):
-    require_gpu()
-    model = load_model()
+def release_gpu():
+    gc.collect()
+    torch.cuda.empty_cache()
 
+
+def transcribe(model, audio, output):
     start = time.perf_counter()
     try:
-        model.to("cuda")
         result = model.transcribe(str(audio), output_dir=output)
     except torch.cuda.OutOfMemoryError as error:
-        raise SetupError(
-            "the GPU ran out of memory; close other programs that use it and try again"
-        ) from error
+        raise SetupError(OUT_OF_MEMORY) from error
     seconds = time.perf_counter() - start
 
     stats = {

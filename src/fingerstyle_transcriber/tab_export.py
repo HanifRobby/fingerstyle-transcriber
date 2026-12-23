@@ -1,14 +1,18 @@
+import re
+import tempfile
 from itertools import pairwise
+from pathlib import Path
 from xml.etree import ElementTree
 
 import guitarpro
 import pretty_midi
 from guitarpro import models as gp
 from music21 import pitch
+from scipy.io import wavfile
 
-from fingerstyle_transcriber.arrangement import BASS, INNER, MELODY, NO_CHORD, STEPS_PER_BEAT
+from fingerstyle_transcriber.arrangement import BASS, HIT, INNER, MELODY, NO_CHORD, STEPS_PER_BEAT
 from fingerstyle_transcriber.fretboard import STRING_COUNT
-from fingerstyle_transcriber.lead_sheet import CHORD_KINDS, spell
+from fingerstyle_transcriber.lead_sheet import CHORD_KINDS, render_pdf, spell
 from fingerstyle_transcriber.notation import (
     NOTE_VALUES,
     bar_lines,
@@ -18,9 +22,11 @@ from fingerstyle_transcriber.notation import (
     system_starts,
     voice_items,
 )
-from fingerstyle_transcriber.tools import run_ffmpeg, run_musescore
+from fingerstyle_transcriber.percussion import add_hits
+from fingerstyle_transcriber.tools import load_audio, run_ffmpeg, run_musescore
 
 STEEL_GUITAR = 25
+AUDIO_RATE = 44100
 VELOCITIES = {MELODY: 104, BASS: 80, INNER: 58}
 MUSICXML_KINDS = {
     "dominant-seventh": "dominant",
@@ -28,6 +34,9 @@ MUSICXML_KINDS = {
     "minor-major-seventh": "major-minor",
     "suspended-fourth-seventh": "suspended-fourth",
 }
+MARKED_HIT = re.compile(
+    r"<head>cross</head>\s*<fret>\d+</fret>\s*<string>\d+</string>(?!\s*<dead>)"
+)
 GP_VALUES = {"16th": 16, "eighth": 8, "quarter": 4, "half": 2, "whole": 1}
 
 
@@ -58,17 +67,44 @@ def write_midi(arrangement, path, speed=1.0):
     midi.write(str(path))
 
 
-def render_audio(midi, target):
-    raw = target.with_suffix(".raw.mp3")
+def render_audio(arrangement, midi, target, speed=1.0):
+    raw = target.with_suffix(".raw.wav")
     run_musescore("-o", raw, midi)
+    song = arrangement.song
+    origin = bar_lines(song)[0]
+    hits, melody = (
+        [song.seconds(n.start - origin) / speed for n in arrangement.notes if n.role == role]
+        for role in (HIT, MELODY)
+    )
+    if hits:
+        track = load_audio(raw, AUDIO_RATE)
+        wavfile.write(raw, AUDIO_RATE, add_hits(track, hits, melody, AUDIO_RATE))
     loudness = ["-af", "loudnorm=I=-18:TP=-3"]
-    run_ffmpeg("-i", raw, "-ac", 1, "-ar", 44100, *loudness, "-b:a", "192k", target)
+    run_ffmpeg("-i", raw, "-ac", 1, "-ar", AUDIO_RATE, *loudness, "-b:a", "192k", target)
     raw.unlink()
+
+
+def render_tab_pdf(arrangement, musicxml):
+    count = sum(note.role == HIT for note in arrangement.notes)
+    if not count:
+        render_pdf(musicxml)
+        return
+
+    with tempfile.TemporaryDirectory() as folder:
+        score = Path(folder) / "tab.mscx"
+        run_musescore("-o", score, musicxml)
+        content = score.read_text(encoding="utf-8")
+        content, marked = MARKED_HIT.subn(r"\g<0><dead>1</dead>", content)
+        if marked != count:
+            raise ValueError(f"MuseScore kept {marked} of the {count} percussive hits")
+        score.write_text(content, encoding="utf-8")
+        run_musescore("-o", musicxml.with_suffix(".pdf"), score)
 
 
 def write_gp5(arrangement, sheet, path):
     song, guitar = arrangement.song, arrangement.guitar
     document = gp.Song(title=sheet.title, tempo=round(song.bpm))
+    document.artist = sheet.artist
     document.subtitle = sheet.instructions
     track = document.tracks[0]
     track.name = "Guitar"
@@ -82,7 +118,7 @@ def write_gp5(arrangement, sheet, path):
     bars = bar_lines(song)
     voices = [voice_items(arrangement, is_melody) for is_melody in (True, False)]
     signatures = {signature.value: signature for signature in gp.KeySignature}
-    sections = dict(sheet.sections)
+    headings = sheet.headings
     start = gp.Duration.quarterTime
     document.measureHeaders, track.measures = [], []
 
@@ -97,8 +133,8 @@ def write_gp5(arrangement, sheet, path):
             timeSignature=signature,
             keySignature=signatures[sheet.shape_key(left).fifths, 0],
         )
-        if left in sections:
-            header.marker = gp.Marker(f"{sections[left]}: {sheet.shape_statement(left)}")
+        if left in headings:
+            header.marker = gp.Marker(": ".join(filter(None, headings[left])))
         measure = gp.Measure(track, header)
         for voice, items in reversed(list(zip(measure.voices, voices, strict=True))):
             for item in items[index]:
@@ -122,6 +158,8 @@ def gp_beat(voice, item):
     for note in item.notes:
         loudness = gp.Velocities.forte if note.role == MELODY else gp.Velocities.mezzoForte
         kind = gp.NoteType.tie if item.tied_from else gp.NoteType.normal
+        if note.role == HIT:
+            kind = gp.NoteType.dead
         written = gp.Note(
             beat,
             value=note.fret,
@@ -129,7 +167,7 @@ def gp_beat(voice, item):
             string=STRING_COUNT - note.string,
             type=kind,
         )
-        written.effect.letRing = note.role != MELODY
+        written.effect.letRing = note.role in (BASS, INNER)
         beat.notes.append(written)
 
     return beat
@@ -144,16 +182,18 @@ def element(parent, tag, content=None, **attributes):
 
 def write_musicxml(arrangement, sheet, path):
     song = arrangement.song
-    sections = dict(sheet.sections)
+    headings = sheet.headings
     root = ElementTree.Element("score-partwise", version="4.0")
     element(element(root, "work"), "work-title", sheet.title)
+    if sheet.artist:
+        element(element(root, "identification"), "creator", sheet.artist, type="composer")
     part_list = element(root, "part-list")
     part_name = element(part_list, "score-part", id="P1")
     element(part_name, "part-name", "Guitar")
     part = element(root, "part", id="P1")
     voices = [voice_items(arrangement, is_melody) for is_melody in (True, False)]
     bars = bar_lines(song)
-    new_systems = system_starts(list(pairwise(bars)), sections)
+    new_systems = system_starts(list(pairwise(bars)), headings)
 
     for index, (left, right) in enumerate(pairwise(bars)):
         number = song.first_bar + song.bar_index(left)
@@ -168,8 +208,8 @@ def write_musicxml(arrangement, sheet, path):
             add_changes(measure, song, sheet, bars[index - 1], left)
         if index > 0 and left in new_systems:
             element(measure, "print").set("new-system", "yes")
-        if left in sections:
-            add_section(measure, sections[left], sheet.shape_statement(left))
+        if left in headings:
+            add_heading(measure, *headings[left])
         for chord in song.chords:
             if left <= chord.start < right or (index == 0 and chord.start < left < chord.end):
                 add_harmony(measure, chord, max(0, chord.start - left), sheet)
@@ -243,10 +283,12 @@ def add_words(measure, text):
     element(kind, "words", text)
 
 
-def add_section(measure, name, statement):
-    _, kind = add_direction(measure)
-    element(kind, "rehearsal", name)
-    add_words(measure, statement)
+def add_heading(measure, name, statement):
+    if name:
+        _, kind = add_direction(measure)
+        element(kind, "rehearsal", name)
+    if statement:
+        add_words(measure, statement)
 
 
 def add_tempo(measure, bpm):
@@ -311,6 +353,8 @@ def add_item(measure, item, staff, voice, sheet):
             element(entry, "dot")
         if note is not None and item.length < 16:
             element(entry, "stem", "up" if voice == 1 else "down")
+        if note is not None and note.role == HIT:
+            element(entry, "notehead", "x")
         element(entry, "staff", staff)
         if note is None:
             continue

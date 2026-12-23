@@ -18,11 +18,13 @@ from fingerstyle_transcriber.fretboard import (
 
 STEPS_PER_BEAT = 4
 STEPS_PER_EIGHTH = 2
-MELODY, BASS, INNER = "melody", "bass", "inner"
+MELODY, BASS, INNER, HIT = "melody", "bass", "inner", "hit"
+THUMB_STRINGS = (1, 0, 2)
 NO_CHORD = "N"
 NO_FINGERING = "no fingering"
 SHIFT_TOO_FAST = "the hand cannot move fast enough"
 UNHURRIED_SECONDS = 60
+BARS_PER_HIT = 8
 
 
 @dataclass(frozen=True)
@@ -103,6 +105,7 @@ class Song:
     recording_step: int = 0
     bars: tuple = ()
     meters: tuple = ()
+    hits: tuple = ()
 
     @property
     def bar_edges(self):
@@ -178,6 +181,60 @@ class Arrangement:
     hands: tuple
     cost: float
     shortened: tuple
+
+
+def without_empty_end(arrangement):
+    song = arrangement.song
+    last = max(note.end for note in arrangement.notes)
+    end = next(edge for edge in song.bar_edges if edge >= last)
+    bars = tuple(edge for edge in song.bar_edges if edge <= end)
+    chords = tuple(replace(c, end=min(c.end, end)) for c in song.chords if c.start < end)
+    trimmed = replace(song, chords=chords, end=end, bars=bars, meters=song.meters[: len(bars) - 1])
+    return replace(arrangement, song=trimmed)
+
+
+def count_hits(arrangement):
+    return sum(note.role == HIT for note in arrangement.notes)
+
+
+def with_hits(arrangement):
+    played = with_every_hit(arrangement)
+    bars = len(arrangement.song.bar_edges) - 1
+    return arrangement if count_hits(played) * BARS_PER_HIT < bars else played
+
+
+def with_every_hit(arrangement):
+    guitar, notes = arrangement.guitar, list(arrangement.notes)
+
+    for step in arrangement.song.hits:
+        is_taken = any(note.start == step and note.string in THUMB_STRINGS for note in notes)
+        if is_taken or step >= arrangement.song.end:
+            continue
+        ringing = [note for note in notes if note.start < step < note.end]
+        held = {note.string for note in ringing if note.role == MELODY}
+        bass = [note.string for note in notes if note.role == BASS and note.start < step][-1:]
+        string = next(
+            (s for s in (*bass, *THUMB_STRINGS) if s in THUMB_STRINGS and s not in held), None
+        )
+        if string is None:
+            continue
+
+        stopped = {note for note in ringing if note.string in THUMB_STRINGS and note.role != MELODY}
+        notes = [replace(note, end=step) if note in stopped else note for note in notes]
+        later = [note.start for note in notes if note.string == string and note.start > step]
+        end = min([step + STEPS_PER_EIGHTH, *later])
+        notes.append(GuitarNote(step, end, string, 0, 0, guitar.pitch(string, 0), HIT))
+
+    return replace(arrangement, notes=tuple(notes))
+
+
+def hits_on_hand_shifts(arrangement):
+    shifts = {
+        step
+        for (_, before), (step, after) in pairwise(arrangement.hands)
+        if before.position != after.position
+    }
+    return sum(note.role == HIT and note.start in shifts for note in arrangement.notes)
 
 
 def strong_steps(bar_length):
@@ -466,19 +523,32 @@ def melody_is_lowest_bass(event, guitar):
     return event.melody_pitch == lowest + (event.chord.bass - lowest) % 12
 
 
-def list_candidates(song, guitar, settings):
-    grips_cache = {}
-    events = [
+def guitar_events(song, guitar, settings):
+    return [
         replace(event, bass_onset=False, inner_notes=0)
         if event.bass_onset and melody_is_lowest_bass(event, guitar)
         else event
         for event in plan_events(song, settings)
     ]
-    return events, [Candidates(event, guitar, settings, grips_cache) for event in events]
+
+
+def list_candidates(events, guitar, settings):
+    pitches = [event.melody_pitch for event in events if event.melody]
+    middle = (min(pitches) + max(pitches)) / 2
+    extremes_first = sorted(
+        range(len(events)), key=lambda i: -abs((events[i].melody_pitch or middle) - middle)
+    )
+    grips_cache, columns = {}, [None] * len(events)
+    for index in extremes_first:
+        columns[index] = Candidates(events[index], guitar, settings, grips_cache)
+        if not columns[index].grips:
+            return None
+    return columns
 
 
 def blocked_events(song, guitar, settings):
-    events, columns = list_candidates(song, guitar, settings)
+    events, grips_cache = guitar_events(song, guitar, settings), {}
+    columns = [Candidates(event, guitar, settings, grips_cache) for event in events]
     blocked = [event for event, column in zip(events, columns, strict=True) if not column.grips]
     if blocked:
         return NO_FINGERING, blocked
@@ -496,8 +566,9 @@ def blocked_events(song, guitar, settings):
 
 
 def find_grips(song, guitar, settings):
-    events, columns = list_candidates(song, guitar, settings)
-    if not all(column.grips for column in columns):
+    events = guitar_events(song, guitar, settings)
+    columns = list_candidates(events, guitar, settings)
+    if columns is None:
         return None
 
     chosen, cost = cheapest_path(columns, song, settings)

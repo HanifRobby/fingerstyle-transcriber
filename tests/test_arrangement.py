@@ -4,16 +4,22 @@ import pytest
 
 from fingerstyle_transcriber.arrangement import (
     BASS,
+    HIT,
     INNER,
     MELODY,
     NO_CHORD,
     ArrangerSettings,
     Chord,
+    GuitarNote,
     MelodyNote,
     Song,
     arrange,
+    count_hits,
+    hits_on_hand_shifts,
     plan_events,
     repeated_events,
+    with_hits,
+    without_empty_end,
 )
 from fingerstyle_transcriber.fretboard import DROP_D_TUNING, Guitar
 from fingerstyle_transcriber.playability import find_violations, measure, missing_melody
@@ -203,6 +209,18 @@ def test_a_last_bar_without_melody_is_one_ringing_chord(song):
     assert len(closing) >= 3
 
 
+def test_empty_bars_at_the_end_are_dropped():
+    silence = Chord(16, 64, 0, NO_CHORD, frozenset(), 0)
+    song = Song((MelodyNote(0, 8, 64),), (major(0, 16, 0), silence), 64, 90)
+    arrangement = arrange(song, Guitar(), SETTINGS)
+
+    trimmed = without_empty_end(arrangement)
+
+    assert trimmed.notes == arrangement.notes
+    assert trimmed.song.bar_edges == (0, 16)
+    assert [chord.end for chord in trimmed.song.chords] == [16]
+
+
 def test_repeated_bars_get_the_same_grips():
     verse = [(0, 4, 67), (4, 8, 64), (8, 14, 72), (16, 20, 71), (20, 32, 67)]
     middle = [(32, 40, 76), (40, 48, 74)]
@@ -235,3 +253,50 @@ def test_fills_may_rise_above_a_low_melody_that_has_stopped():
 
     assert {4, 6, 8, 10, 12} <= onsets
     assert find_violations(arrangement, SETTINGS.limits) == []
+
+
+def test_hits_stop_the_low_strings_and_change_no_onset(song, arrangement):
+    notes = (
+        GuitarNote(0, 16, 1, 3, 3, 48, BASS),
+        GuitarNote(0, 16, 4, 1, 1, 60, INNER),
+        GuitarNote(0, 16, 5, 0, 0, 64, MELODY),
+        GuitarNote(12, 16, 2, 2, 2, 52, INNER),
+    )
+    played = replace(arrangement, song=replace(song, hits=(4, 12, 40)), notes=notes)
+
+    hit = with_hits(played)
+
+    assert [(n.start, n.end, n.string) for n in hit.notes if n.role == HIT] == [(4, 6, 1)]
+    assert [n.end for n in hit.notes if n.role != HIT] == [4, 16, 16, 16]
+    assert [replace(n, end=0) for n in hit.notes if n.role != HIT] == [
+        replace(n, end=0) for n in notes
+    ]
+
+
+def test_a_hit_leaves_a_melody_on_a_low_string_ringing(song, arrangement):
+    notes = (GuitarNote(0, 8, 1, 3, 3, 48, MELODY),)
+    played = replace(arrangement, song=replace(song, hits=(4,)), notes=notes)
+
+    hit = with_hits(played)
+
+    assert hit.notes[0] == notes[0]
+    assert hit.notes[1].string == 0
+
+
+@pytest.mark.parametrize(("bars", "hits"), [(16, 2), (17, 0)])
+def test_fewer_than_one_hit_per_eight_bars_are_left_out(song, arrangement, bars, hits):
+    notes = (GuitarNote(0, 16, 1, 3, 3, 48, BASS),)
+    longer = replace(song, hits=(4, 12), end=16 * bars, bars=())
+    played = replace(arrangement, song=longer, notes=notes)
+
+    assert count_hits(with_hits(played)) == hits
+    assert hits or with_hits(played) == played
+
+
+def test_hits_on_a_hand_shift_are_counted(song, arrangement):
+    before, after = (replace(arrangement.hands[0][1], position=p) for p in (1, 5))
+    played = replace(
+        arrangement, song=replace(song, hits=(4, 12)), notes=(), hands=((0, before), (4, after))
+    )
+
+    assert hits_on_hand_shifts(with_hits(played)) == 1
