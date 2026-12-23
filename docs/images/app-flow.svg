@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1304" viewBox="0 0 800 1304" role="img" aria-labelledby="title">
+  <title id="title">From a song to a guitar tab: what the model, the program and you do</title>
+
+  <style>
+    svg { --ground: #eaf0ec; --paper: #ffffff; --ink: #1f2b27; --soft: #52605b; --edge: #8a9892; --line: #52605b; --tint: #dde7e2; --melody: #b5124f; --on-melody: #ffffff; --now: #ffdb4a; --on-now: #1f2b27; --now-pale: #fff3bd; }
+
+    @media (prefers-color-scheme: dark) {
+      svg { --ground: #000000; --paper: #121212; --ink: #ffffff; --soft: #b3b3b3; --edge: #7c7c7c; --line: #b3b3b3; --tint: #2a2a2a; --melody: #ff7da6; --on-melody: #000000; --now: #1ed760; --on-now: #000000; --now-pale: #143a22; }
+    }
+
+    text { font-family: -apple-system, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; font-size: 18px; font-weight: 600; fill: var(--ink); }
+    .middle { text-anchor: middle; }
+    .detail { font-size: 15px; font-weight: 400; fill: var(--soft); }
+    .label { font-size: 16px; }
+    .who { font-size: 15px; font-weight: 700; text-anchor: middle; }
+    .page { fill: var(--ground); stroke: var(--edge); }
+    .end { fill: var(--ink); }
+    .on-end { fill: var(--ground); }
+    .step { fill: var(--paper); stroke: var(--edge); stroke-width: 1.5; }
+    .you { fill: var(--now-pale); stroke: var(--edge); stroke-width: 1.5; }
+    .program-tag { fill: var(--tint); stroke: var(--edge); stroke-width: 1.5; }
+    .model-tag { fill: var(--melody); }
+    .on-model { fill: var(--on-melody); }
+    .you-tag { fill: var(--now); stroke: var(--edge); stroke-width: 1.5; }
+    .on-you { fill: var(--on-now); }
+    .arrow { fill: none; stroke: var(--line); stroke-width: 2.5; marker-end: url(#head); }
+    .head { fill: var(--line); }
+  </style>
+
+  <defs>
+    <marker id="head" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+      <path class="head" d="M0 0 12 6 0 12z" />
+    </marker>
+  </defs>
+
+  <rect class="page" x="0.5" y="0.5" width="799" height="1303" rx="8" />
+
+  <g>
+    <path class="arrow" d="M280 72V99" />
+    <path class="arrow" d="M280 164V191" />
+    <path class="arrow" d="M280 280V307" />
+    <path class="arrow" d="M280 404V431" />
+    <path class="arrow" d="M280 496V523" />
+    <path class="arrow" d="M280 644V689" />
+    <path class="arrow" d="M280 778V805" />
+    <path class="arrow" d="M280 956V999" />
+    <path class="arrow" d="M280 1088V1115" />
+    <path class="arrow" d="M280 1204V1231" />
+    <path class="arrow" d="M450 584H571" />
+    <path class="arrow" d="M674 524V464H521" />
+    <path class="arrow" d="M510 881H571" />
+    <path class="arrow" d="M674 816V734H521" />
+  </g>
+
+  <g>
+    <rect class="end" x="150" y="24" width="260" height="48" rx="24" />
+    <text class="middle on-end" x="280" y="54">Song or video file</text>
+
+    <rect class="step" x="40" y="100" width="480" height="64" rx="6" />
+    <path class="program-tag" d="M132 100H46a6 6 0 0 0-6 6V158a6 6 0 0 0 6 6H132z" />
+    <text class="who" x="86" y="137">Program</text>
+    <text x="150" y="127">Read the sound</text>
+    <text class="detail" x="150" y="150">FFmpeg</text>
+
+    <rect class="step" x="40" y="192" width="480" height="88" rx="6" />
+    <path class="model-tag" d="M132 192H46a6 6 0 0 0-6 6V274a6 6 0 0 0 6 6H132z" />
+    <text class="who on-model" x="86" y="241">Model</text>
+    <text x="150" y="219">Hear the notes</text>
+    <text class="detail" x="150" y="242">melody, chords, beats, key and sections<tspan x="150" dy="21">SheetSage2, on the graphics card (GPU)</tspan></text>
+
+    <rect class="step" x="40" y="308" width="480" height="96" rx="6" />
+    <path class="program-tag" d="M132 308H46a6 6 0 0 0-6 6V398a6 6 0 0 0 6 6H132z" />
+    <text class="who" x="86" y="361">Program</text>
+    <text x="150" y="336">Correct octaves and key,<tspan x="150" dy="23">find the drum hits</tspan></text>
+    <text class="detail" x="150" y="386">compared with the recording and the notes</text>
+
+    <rect class="you" x="40" y="432" width="480" height="64" rx="20" />
+    <path class="you-tag" d="M132 432H60a20 20 0 0 0-20 20V476a20 20 0 0 0 20 20H132z" />
+    <text class="who on-you" x="86" y="469">You</text>
+    <text x="150" y="459">Listen on the Check page</text>
+    <text class="detail" x="150" y="482">the recording with the melody on top</text>
+
+    <path class="you" d="M280 524 450 584 280 644 110 584z" />
+    <text class="who" x="280" y="566">You</text>
+    <text class="middle" x="280" y="591">Sounds right?</text>
+
+    <rect class="you" x="572" y="524" width="204" height="120" rx="20" />
+    <path class="you-tag" d="M572 556V544a20 20 0 0 1 20-20H756a20 20 0 0 1 20 20V556z" />
+    <text class="who on-you" x="674" y="546">You</text>
+    <text class="middle" x="674" y="592">Change a chord,<tspan x="674" dy="24">an octave or the key</tspan></text>
+
+    <rect class="step" x="40" y="690" width="480" height="88" rx="6" />
+    <path class="program-tag" d="M132 690H46a6 6 0 0 0-6 6V772a6 6 0 0 0 6 6H132z" />
+    <text class="who" x="86" y="739">Program</text>
+    <text x="150" y="717">Compare 54 hand shapes</text>
+    <text class="detail" x="150" y="740">other tunings, capo places and keys;<tspan x="150" dy="21">search the easiest grips for the whole song</tspan></text>
+
+    <path class="step" d="M280 806 510 881 280 956 50 881z" />
+    <text class="who" x="280" y="855">Program</text>
+    <text class="middle" x="280" y="883">Too high for the hand?</text>
+    <text class="middle detail" x="280" y="908">above fret 10, or not playable</text>
+
+    <rect class="step" x="572" y="816" width="204" height="130" rx="6" />
+    <path class="program-tag" d="M572 848V822a6 6 0 0 1 6-6H770a6 6 0 0 1 6 6V848z" />
+    <text class="who" x="674" y="838">Program</text>
+    <text class="middle" x="674" y="876">Move the highest<tspan x="674" dy="24">phrases down</tspan><tspan x="674" dy="24">an octave</tspan></text>
+
+    <rect class="step" x="40" y="1000" width="480" height="88" rx="6" />
+    <path class="program-tag" d="M132 1000H46a6 6 0 0 0-6 6V1082a6 6 0 0 0 6 6H132z" />
+    <text class="who" x="86" y="1049">Program</text>
+    <text x="150" y="1027">Pick the easiest version</text>
+    <text class="detail" x="150" y="1050">and a second one closer to the recording,<tspan x="150" dy="21">when there is one</tspan></text>
+
+    <rect class="step" x="40" y="1116" width="480" height="88" rx="6" />
+    <path class="program-tag" d="M132 1116H46a6 6 0 0 0-6 6V1198a6 6 0 0 0 6 6H132z" />
+    <text class="who" x="86" y="1165">Program</text>
+    <text x="150" y="1143">Write the files and read them again</text>
+    <text class="detail" x="150" y="1166">MuseScore draws the PDF and plays the guitar,<tspan x="150" dy="21">FFmpeg writes the MP3</tspan></text>
+
+    <rect class="end" x="70" y="1232" width="420" height="48" rx="24" />
+    <text class="middle on-end" x="280" y="1262">PDF, Guitar Pro, MusicXML, MIDI, MP3</text>
+  </g>
+
+  <g>
+    <text class="label middle" x="510" y="575">No</text>
+    <text class="label middle" x="597" y="455">listen again</text>
+    <text class="label" x="294" y="672">Yes: Make the tab</text>
+    <text class="label middle" x="540" y="872">Yes</text>
+    <text class="label middle" x="597" y="725">search again</text>
+    <text class="label" x="294" y="983">No</text>
+  </g>
+</svg>
