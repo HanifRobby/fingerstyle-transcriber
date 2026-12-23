@@ -77,6 +77,7 @@ def write_mix(audio, notes, transpose, target, excerpts=None, hits=(), parts=())
             f"{song_filter};{guitar_filter};[song]asplit[a][song];[guitar]asplit[b][guitar];"
             f"[a][b]{mix}[mix]"
         )
+        encoding += ["-write_xing", 0]
         labels = {"[mix]": target, "[song]": parts[0], "[guitar]": parts[1]}
         outputs = [x for label, path in labels.items() for x in ("-map", label, *encoding, path)]
     else:

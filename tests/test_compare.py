@@ -21,6 +21,8 @@ from fingerstyle_transcriber.fretboard import Guitar
 from fingerstyle_transcriber.lead_sheet import BeatGrid
 from fingerstyle_transcriber.tools import load_audio
 
+MP3_START_DELAY = 1105
+
 
 def test_guitar_notes_start_at_the_recorded_times():
     samples = {60: np.ones(RATE, dtype=np.float32), 64: np.ones(RATE, dtype=np.float32)}
@@ -88,5 +90,7 @@ def test_the_three_sound_files_have_one_length_and_one_timing(monkeypatch, tmp_p
     sounds = {name: load_audio(tmp_path / name, RATE) for name in names}
     assert {len(sound) for sound in sounds.values()} == {len(sounds["both.mp3"])}
     assert len(sounds["both.mp3"]) == pytest.approx(4 * RATE, abs=0.05 * RATE)
+    assert not any(b"Info" in (tmp_path / name).read_bytes()[:2000] for name in names)
     guitar = np.abs(sounds["guitar.mp3"])
-    assert np.argmax(guitar > guitar.max() / 4) == pytest.approx(1.5 * RATE, abs=0.02 * RATE)
+    onset = np.argmax(guitar > guitar.max() / 4) - MP3_START_DELAY
+    assert onset == pytest.approx(1.5 * RATE, abs=0.02 * RATE)
