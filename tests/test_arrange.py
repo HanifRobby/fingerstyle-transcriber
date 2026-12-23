@@ -6,7 +6,7 @@ from xml.etree import ElementTree
 import guitarpro
 import pretty_midi
 import pytest
-from arrange_help import write_irregular_song
+from arrange_help import SOUND, write_heard_song, write_irregular_song
 
 from fingerstyle_transcriber.arrange import (
     automatic_lines,
@@ -35,6 +35,8 @@ from fingerstyle_transcriber.arrangement import (
     Song,
     arrange,
 )
+from fingerstyle_transcriber.choices import CHOICES, NO_CHOICES
+from fingerstyle_transcriber.corrections import write_corrections
 from fingerstyle_transcriber.fretboard import STANDARD_TUNING, Guitar
 from fingerstyle_transcriber.notation import Key, Sheet, expected_notes
 from fingerstyle_transcriber.octaves import LINES
@@ -401,6 +403,34 @@ def test_a_climbing_line_is_moved_in_the_easiest_tab_only(
     ]
     assert moved(tmp_path / "tab/closest") == []
     assert "instrumental line one octave down at 0:03-0:04" in capsys.readouterr().out
+
+
+def write_raised_song(folder):
+    write_heard_song(folder)
+    choice = {"line": "instrumental", "start": 14, "octaves": 1}
+    (folder / CHOICES).write_text(json.dumps(NO_CHOICES | {"octaves": [choice]}))
+    return folder
+
+
+def test_a_phrase_that_the_user_raised_is_still_lowered_for_the_tab(arranged, tmp_path):
+    song = write_raised_song(tmp_path / "song")
+    write_corrections(song, SOUND)
+
+    arranged(song)
+
+    (moved,) = json.loads((tmp_path / "tab/numbers.json").read_text())[0]["moved_phrases"]
+    assert (moved["line"], moved["start"]) == ("instrumental", 14)
+    assert moved["octaves"] < 0
+
+
+def test_a_line_that_an_option_raised_is_not_lowered(capsys, arranged, tmp_path):
+    song = write_raised_song(tmp_path / "song")
+    write_corrections(song, SOUND, instrumental=1)
+
+    with pytest.raises(SystemExit):
+        arranged(song)
+
+    assert "no playable arrangement was found" in capsys.readouterr().err
 
 
 def test_a_song_that_stays_unplayable_names_the_closest_attempt(
