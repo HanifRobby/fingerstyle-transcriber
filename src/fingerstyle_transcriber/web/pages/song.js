@@ -102,10 +102,7 @@ async function playAudio(element) {
   try {
     await element.play();
     return true;
-  } catch (error) {
-    if (error?.name === "AbortError") {
-      return false;
-    }
+  } catch {
     return false;
   }
 }

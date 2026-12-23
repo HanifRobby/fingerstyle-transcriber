@@ -54,10 +54,144 @@ let activeSwap = 0;
 let drawnFirstIndex = -1;
 let drawnCols = 0;
 let drawnRows = 0;
+let layoutCols = 4;
+let barStyles = new Map();
 let visibleCards = new Map();
 let frameHandle = 0;
 let mapBar = null;
 let mapLoopKey = "";
+let lastWidth = 0;
+
+const textWidths = new Map();
+let measureSvg = null;
+let measureText = null;
+
+function measureWidth(text, size, weight) {
+  const key = `${weight}:${size}:${text}`;
+  const cached = textWidths.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  if (!measureSvg) {
+    measureSvg = svgEl("svg", { class: "hidden-text", "aria-hidden": "true" });
+    measureText = svgEl("text", { x: 0, y: 40 });
+    measureSvg.append(measureText);
+    document.body.append(measureSvg);
+  }
+  measureText.setAttribute("font-size", size);
+  measureText.setAttribute("font-weight", weight);
+  measureText.textContent = text;
+  const width = measureText.getBoundingClientRect().width;
+  textWidths.set(key, width);
+  return width;
+}
+
+function noteLabel(note) {
+  return note.role === "hit" ? "\u00d7" : String(note.fret);
+}
+
+function noteWidth(note) {
+  const [, weight, size] = roleLook[note.role] ?? roleLook.accompaniment;
+  return measureWidth(noteLabel(note), size, weight);
+}
+
+function notePairs(bar) {
+  const byString = new Map();
+  for (const note of bar.notes) {
+    if (note.tied) {
+      continue;
+    }
+    if (!byString.has(note.string)) {
+      byString.set(note.string, []);
+    }
+    byString.get(note.string).push(note);
+  }
+  const pairs = [];
+  for (const list of byString.values()) {
+    list.sort((a, b) => a.at - b.at);
+    for (let index = 1; index < list.length; index++) {
+      const gap = list[index].at - list[index - 1].at;
+      if (gap > 0) {
+        pairs.push([list[index - 1], list[index], (0.9 * gap) / Math.max(1, bar.length)]);
+      }
+    }
+  }
+  return pairs;
+}
+
+function fitTabLayout() {
+  const width = barsEl.clientWidth;
+  if (!bars.length || !width) {
+    return;
+  }
+  const songGap = 6;
+  const barGap = 6.2;
+  let songBarWidth = 300;
+  const pairsByBar = new Map();
+
+  for (const bar of bars) {
+    const pairs = notePairs(bar);
+    pairsByBar.set(bar.number, pairs);
+    for (const [a, b, frac] of pairs) {
+      const need = (noteWidth(a) / 2 + noteWidth(b) / 2 + songGap) / frac;
+      if (need > songBarWidth) {
+        songBarWidth = need;
+      }
+    }
+  }
+
+  const maxCols = Math.max(1, Math.min(4, Math.floor(width / 300)));
+  const rawCols = Math.floor(width / songBarWidth);
+  layoutCols = maxCols >= 2 ? Math.max(2, Math.min(maxCols, rawCols)) : 1;
+  const barWidth = width / layoutCols;
+  barsEl.style.gridTemplateColumns = `repeat(${layoutCols}, minmax(0, 1fr))`;
+
+  barStyles = new Map();
+  for (const bar of bars) {
+    const pairs = pairsByBar.get(bar.number);
+    let noteScale = 1;
+    for (const [a, b, frac] of pairs) {
+      const halfSum = noteWidth(a) / 2 + noteWidth(b) / 2;
+      if (halfSum > 0) {
+        noteScale = Math.min(noteScale, (barWidth * frac - barGap) / halfSum);
+      }
+    }
+    noteScale = Math.max(18 / 29, Math.min(1, noteScale));
+
+    if (noteScale < 1 && noteScale > 18 / 29) {
+      for (let pass = 0; pass < 4; pass++) {
+        const tight = pairs.some(([a, b, frac]) => {
+          const [, wa, ba] = roleLook[a.role] ?? roleLook.accompaniment;
+          const [, wb, bb] = roleLook[b.role] ?? roleLook.accompaniment;
+          const wA = measureWidth(noteLabel(a), Math.max(18, ba * noteScale), wa);
+          const wB = measureWidth(noteLabel(b), Math.max(18, bb * noteScale), wb);
+          return barWidth * frac - (wA + wB) / 2 < 6.6;
+        });
+        if (!tight) {
+          break;
+        }
+        noteScale = Math.max(18 / 29, noteScale * 0.97);
+      }
+    }
+
+    let chordScale = 1;
+    const chords = [...bar.chords].sort((a, b) => a.at - b.at);
+    for (let index = 1; index < chords.length; index++) {
+      const prev = chords[index - 1];
+      const next = chords[index];
+      const x0 = prev.at === 0 ? 34 : barWidth * (0.075 + (0.9 * prev.at) / Math.max(1, bar.length));
+      const x1 = barWidth * (0.075 + (0.9 * next.at) / Math.max(1, bar.length));
+      const w0 = measureWidth(prev.name, 18, 700);
+      const w1 = measureWidth(next.name, 18, 700);
+      const span = (prev.at === 0 ? w0 : w0 / 2) + w1 / 2;
+      if (span > 0) {
+        chordScale = Math.min(chordScale, (x1 - x0 - barGap) / span);
+      }
+    }
+    const chordSize = Math.max(13, Math.min(18, 18 * chordScale));
+    barStyles.set(bar.number, { noteScale, chordSize });
+  }
+}
 
 function noteX(bar, at) {
   return `${7.5 + (at / Math.max(1, bar.length)) * 90}%`;
@@ -110,7 +244,7 @@ function currentSection(barNumber) {
 }
 
 function gridSize() {
-  const cols = Math.max(1, Math.floor(barsEl.clientWidth / 300));
+  const cols = layoutCols;
   const rows = Math.max(1, Math.ceil(barsEl.clientHeight / 208));
   return { cols, rows };
 }
@@ -122,6 +256,7 @@ function createBarCard(bar, isFirstOnScreen) {
   card.className = isNow ? "tab-bar now" : "tab-bar";
   card.dataset.bar = String(bar.number);
 
+  const { noteScale, chordSize } = barStyles.get(bar.number) ?? { noteScale: 1, chordSize: 18 };
   const visibleChords = bar.chords.filter((chord) => isFirstOnScreen || !chord.continues);
   const chordLabel = visibleChords.map((chord) => chord.name).join(" ");
   const svg = svgEl("svg", {
@@ -140,7 +275,7 @@ function createBarCard(bar, isFirstOnScreen) {
           x: chord.at === 0 ? 34 : noteX(bar, chord.at),
           y: 25,
           "text-anchor": chord.at === 0 ? "start" : "middle",
-          "font-size": 18,
+          "font-size": chordSize,
           "font-weight": 700,
           fill: "var(--ink)",
         },
@@ -196,7 +331,8 @@ function createBarCard(bar, isFirstOnScreen) {
     svg.append(mask);
   }
   for (const note of notes) {
-    const [colour, weight, size] = roleLook[note.role] ?? roleLook.accompaniment;
+    const [colour, weight, baseSize] = roleLook[note.role] ?? roleLook.accompaniment;
+    const size = Math.max(18, baseSize * noteScale);
     const cy = 44 + (note.string - 1) * 24;
     svg.append(
       svgEl(
@@ -209,7 +345,7 @@ function createBarCard(bar, isFirstOnScreen) {
           "font-weight": weight,
           fill: colour,
         },
-        note.role === "hit" ? "\u00d7" : String(note.fret),
+        noteLabel(note),
       ),
     );
   }
@@ -674,10 +810,30 @@ saveMenu.addEventListener("toggle", (event) => {
 addEventListener("keydown", handleKey);
 
 new ResizeObserver(() => {
-  if (bars.length) {
+  if (!bars.length) {
+    return;
+  }
+  const width = barsEl.clientWidth;
+  if (width && width !== lastWidth) {
+    lastWidth = width;
+    fitTabLayout();
+    renderBars(true);
+  } else {
     renderBars();
   }
 }).observe(barsEl);
+
+function refreshFontLayout() {
+  if (!bars.length) {
+    return;
+  }
+  textWidths.clear();
+  fitTabLayout();
+  renderBars(true);
+}
+
+document.fonts?.ready?.then(refreshFontLayout);
+document.fonts?.addEventListener("loadingdone", refreshFontLayout);
 
 async function showSong() {
   const answer = await fetch(`/api/songs/${songId}`);
@@ -720,6 +876,8 @@ async function showSong() {
 
   fillSaveMenu(version.files);
   setupPlayer();
+  lastWidth = barsEl.clientWidth;
+  fitTabLayout();
   renderAll(true);
 }
 
