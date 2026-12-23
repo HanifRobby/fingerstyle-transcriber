@@ -7,25 +7,93 @@
     <link rel="icon" href="data:,">
     <link rel="stylesheet" href="/style.css">
     <script src="/page.js"></script>
+    <script src="/song.js" defer></script>
     <script src="/tab.js" defer></script>
   </head>
-  <body>
+  <body class="tab-page">
     <header>
-      <div class="side"><strong>Fingerstyle Transcriber</strong></div>
-      <nav aria-label="Main">
-        <a href="/songs">Songs</a>
-        <a href="/computer">This computer</a>
+      <div class="side">
+        <a class="button back" href="/songs">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3L5 8l5 5"></path></svg>
+          Songs
+        </a>
+        <strong id="song-title">Tab</strong>
+        <span class="note" id="song-artist" hidden></span>
+      </div>
+      <nav id="song-nav" aria-label="Song">
+        <a id="nav-versions">Versions</a>
+        <a id="nav-tab">Tab</a>
       </nav>
       <div class="side end">
         <button type="button" class="button round" id="theme">
           <svg class="moon" aria-hidden="true" width="17" height="17" viewBox="0 0 18 18"><path d="M15 11.2A6.6 6.6 0 0 1 6.8 3a6.6 6.6 0 1 0 8.2 8.2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path></svg>
           <svg class="sun" aria-hidden="true" width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="9" r="3.2"></circle><path d="M9 1.5v1.2M9 15.3v1.2M1.5 9h1.2M15.3 9h1.2M3.7 3.7l.8.8M13.5 13.5l.8.8M3.7 14.3l.8-.8M13.5 4.5l.8-.8"></path></svg>
         </button>
+        <button type="button" class="button wide raise" id="save-button" popovertarget="save-menu" hidden>Save files</button>
       </div>
     </header>
-    <main>
-      <h1 id="title">Tab</h1>
-      <p class="soft" id="line"></p>
+    <div id="save-menu" class="save-menu" popover></div>
+    <p class="alert" id="lost" role="alert" hidden></p>
+    <p class="hidden-text" id="news" role="status"></p>
+    <main class="tab-main" id="tab-main">
+      <div class="tab-head" id="tab-head" hidden>
+        <h1 id="version-line"></h1>
+        <span class="soft" id="version-distance"></span>
+        <span class="wide tab-legend">
+          <span class="role-melody">Melody</span>
+          <span class="role-bass">Bass</span>
+          <span class="role-inner">Accompaniment</span>
+          <span class="role-hit" id="hit-legend" hidden>Hit</span>
+        </span>
+      </div>
+      <div class="tab-bars" id="tab-bars"></div>
+      <div class="empty-sheet" id="empty-state" hidden></div>
     </main>
+    <section class="player" id="player" aria-label="Player" hidden>
+      <div class="map-row">
+        <div class="wide map-title">
+          <h2>Left hand</h2>
+          <span class="note">Frets you press in each bar</span>
+        </div>
+        <div class="map-grid">
+          <svg id="fret-axis" aria-hidden="true" width="16" height="72"></svg>
+          <div class="scrub">
+            <svg id="neck-map" aria-hidden="true" width="100%" height="72"></svg>
+            <input type="range" id="scrub" aria-label="Bar in the song">
+          </div>
+        </div>
+      </div>
+      <div class="ctl" id="player-controls" hidden>
+        <button type="button" class="play-button" id="play-button" aria-label="Play">
+          <svg id="play-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 20 20"><path d="M6.5 4.2v11.6L15.8 10z" fill="currentColor" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"></path></svg>
+          <svg id="pause-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" hidden><path d="M7 4.5v11M13 4.5v11" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"></path></svg>
+        </button>
+        <div class="bar-readout">
+          <strong id="bar-label"></strong>
+          <br>
+          <span class="note" id="time-label"></span>
+        </div>
+        <div role="group" aria-label="Speed" class="speed-group">
+          <button type="button" class="button" id="slower" aria-label="Slower">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14"><path d="M2.5 7h9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"></path></svg>
+          </button>
+          <strong class="speed-value" id="speed-label">100%</strong>
+          <button type="button" class="button" id="faster" aria-label="Faster">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14"><path d="M2.5 7h9M7 2.5v9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"></path></svg>
+          </button>
+        </div>
+        <div role="group" aria-label="Sound" class="segs" id="sound-group">
+          <button type="button" data-sound="recording" aria-pressed="false">Recording</button>
+          <button type="button" data-sound="both" aria-pressed="true">Both</button>
+          <button type="button" data-sound="guitar" aria-pressed="false">Guitar</button>
+        </div>
+        <button type="button" class="button loop-button" id="loop-button" aria-pressed="false"></button>
+        <div class="wide hard-bars" id="hard-bars" hidden>
+          <span class="note">Practise the hardest bars</span>
+        </div>
+      </div>
+      <p class="note" id="no-sound" hidden>This tab was made without sound.</p>
+    </section>
+    <audio id="audio" preload="auto"></audio>
   </body>
 </html>

@@ -20,7 +20,7 @@ function switchTheme() {
 }
 
 function loadFonts() {
-  const families = ["M+PLUS+Rounded+1c:wght@400;500;700", "Noto+Music&text=%E2%99%AD%E2%99%AF"];
+  const families = ["M+PLUS+Rounded+1c:wght@400;500;700;800", "Noto+Music&text=%E2%99%AD%E2%99%AF"];
   for (const family of families) {
     const link = document.createElement("link");
     link.rel = "stylesheet";

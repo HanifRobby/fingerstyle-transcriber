@@ -71,7 +71,14 @@ function songRow(song) {
     button.classList.add("primary");
     actions.append(button);
   }
-  if (song.pdf) {
+  if (song.has_tab_page) {
+    const link = document.createElement("a");
+    link.className = "button";
+    link.href = `/song/${song.id}/tab`;
+    link.textContent = "Open tab";
+    link.ariaLabel = `Open tab: ${song.title}`;
+    actions.append(link);
+  } else if (song.pdf) {
     const link = document.createElement("a");
     link.className = "button";
     link.href = `/pdf/${song.id}/${song.pdf}`;
