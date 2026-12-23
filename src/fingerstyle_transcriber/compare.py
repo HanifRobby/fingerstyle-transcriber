@@ -7,12 +7,12 @@ import numpy as np
 import pretty_midi
 
 from fingerstyle_transcriber.arrangement import MELODY
-from fingerstyle_transcriber.corrections import clock
 from fingerstyle_transcriber.lead_sheet import read_grid, read_melody
 from fingerstyle_transcriber.percussion import add_hits
 from fingerstyle_transcriber.tab_export import STEEL_GUITAR, VELOCITIES
 from fingerstyle_transcriber.tools import (
     SetupError,
+    clock,
     load_audio,
     require_ffmpeg,
     run_ffmpeg,

@@ -9,7 +9,7 @@ from mir_eval import chord as chord_labels
 
 from fingerstyle_transcriber.lead_sheet import read_grid, read_melody, read_rows
 from fingerstyle_transcriber.percussion import describe_hits, find_hits
-from fingerstyle_transcriber.tools import SAMPLE_RATE
+from fingerstyle_transcriber.tools import SAMPLE_RATE, clock
 
 VOCAL_OCTAVES = -1
 
@@ -228,10 +228,6 @@ def describe_line(line, report):
             text += "" if phrase["sure"] else " - NOT SURE, please listen"
         lines.append(text)
     return lines
-
-
-def clock(seconds):
-    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
 
 
 def describe_corrections(report):
