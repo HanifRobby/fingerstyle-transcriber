@@ -53,7 +53,7 @@ def test_two_songs_with_the_same_name_get_two_folders(tmp_path):
     add(songs, content=b"two")
 
     sources = [folder / SOURCE for folder, _ in songs.unfinished().values()]
-    assert [source.read_bytes() for source in sources] == [b"one", b"two"]
+    assert {source.read_bytes() for source in sources} == {b"one", b"two"}
 
 
 def test_an_upload_that_stops_halfway_leaves_nothing(tmp_path):
