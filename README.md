@@ -1,17 +1,55 @@
 # Fingerstyle Transcriber
 
-Fingerstyle Transcriber converts recorded songs into solo guitar arrangements, written as tablature and standard notation.
+Fingerstyle Transcriber turns a recorded song into a solo guitar arrangement, written as tablature and standard notation.
 
-It identifies the melody, chords and rhythm of a recording, then arranges them for a single guitar: melody on top, bass below, and fingerings that a guitarist can play. Arrangements are exported as MusicXML, MIDI, Guitar Pro, PDF and MP3 files. A local web page guides you from the recording to the finished tab.
+It finds the melody, chords and rhythm of a recording, then arranges them for one guitar: melody on top, bass below, and fingerings that a guitarist can play. The result is saved as PDF, Guitar Pro, MusicXML, MIDI and MP3 files. A local web page guides you from the recording to the finished tab.
+
+![A song is added and transcribed, a chord is checked, and the finished tab plays along with the recording](docs/images/song-to-tab.gif)
+
+The song is "I'm Letting Go" by [Josh Woodward](https://www.joshwoodward.com/song/ImLettingGo), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), arranged for guitar by the app. The waiting time is cut.
 
 > Status: early development.
 
-## Stack
+## How it works
 
-- Python
-- [SheetSage2](https://huggingface.co/m-a-p/SheetSage2) for melody, chord and beat transcription
-- MuseScore for score rendering
-- FFmpeg for audio decoding
+![App flow: FFmpeg reads the sound of a song or video, and the SheetSage2 model hears the notes. The program corrects octaves and key and finds the drum hits. You listen, and change a chord, an octave or the key until it sounds right. The program then compares 54 hand shapes and moves the highest phrases down an octave while the tab is too high for the hand. It picks the easiest version, and a second one closer to the recording when there is one, and writes PDF, Guitar Pro, MusicXML, MIDI and MP3 files.](docs/images/app-flow.svg)
+
+- The model often writes a melody one octave too high. The app moves the voice down one octave, and moves an instrumental part down when the recording shows that it is too high. It marks the parts that it is not sure about.
+- The app changes a key when the chords and the melody clearly fit another key better.
+- The app stops after the transcription, so that you can listen and correct it on the Check page. A correction does not run the model again.
+- The arranger compares 54 hand shapes, which come from two tunings, capo 0 to 7 and 20 transpositions. For each shape it searches the whole song for the sequence of grips with the lowest cost.
+- A grip must fit four fingers and the reach of a hand, with at most four strings plucked at once, and there must be time to move to it. Position changes, barres, stretches and missing chord notes make a grip more expensive. Open strings make it cheaper.
+- The Guitar Pro and MusicXML files are read again and compared with the arrangement before you see them.
+
+| Check the transcription | Choose a version |
+| --- | --- |
+| ![Check page: the chords of eight bars, the melody notes under them, and buttons to change the height of a part or a chord](docs/images/check.png) | ![Versions page: an easier version up to fret 10 and a version closer to the recording up to fret 14, each with a map of the frets in every bar](docs/images/versions.png) |
+| Play the recording with the melody on top, and correct a chord, an octave or the key. | The blocks show the frets that your left hand covers in each bar. |
+
+## Model
+
+The app downloads the model once, from Hugging Face, at a fixed revision. It has two parts:
+
+| Part | What it does | Size | License |
+| --- | --- | --- | --- |
+| [SheetSage2](https://huggingface.co/m-a-p/SheetSage2) | Writes the melody, chords, beats, key and sections of a song | 0.2 GB | CC BY-NC 4.0 |
+| [MERT-v2-FullSong](https://huggingface.co/m-a-p/MERT-v2-FullSong) | The music encoder that SheetSage2 is built on, with 632 million parameters | 2.5 GB | CC BY-NC 4.0 |
+
+- The authors of SheetSage2 report an F1 score of 82.5% for vocal melodies on the RWC-Pop dataset. This score ignores octaves and note ends.
+- The model runs on the GPU. Its Python code comes from the same Hugging Face repository.
+- Only the transcription uses a model. The arrangement is made with rules and a search, so the same transcription gives the same tab.
+
+## Libraries and tools
+
+| Name | Used for |
+| --- | --- |
+| [PyTorch](https://pytorch.org), [Transformers](https://github.com/huggingface/transformers), [Hugging Face Hub](https://github.com/huggingface/huggingface_hub) | Download and run the model |
+| [NumPy](https://numpy.org), [SciPy](https://scipy.org) | Octave check, drum detection and the search for grips |
+| [music21](https://github.com/cuthbertLab/music21), [mir_eval](https://github.com/mir-evaluation/mir_eval) | Lead sheet, key and chord names |
+| [pretty_midi](https://github.com/craffel/pretty-midi), [PyGuitarPro](https://github.com/Perlence/PyGuitarPro) | MIDI and Guitar Pro files |
+| [MuseScore 4](https://musescore.org) | PDF files and the sound of the guitar |
+| [FFmpeg](https://ffmpeg.org) | Reads recordings, changes their pitch, and mixes and writes MP3 files |
+| Python standard library, HTML, CSS and JavaScript | The local web server and its pages, without a framework |
 
 ## Getting Started
 
@@ -97,4 +135,6 @@ The same steps work without the web page.
 
 The source code is released under the [MIT License](LICENSE).
 
-The SheetSage2 model weights are licensed separately under CC BY-NC 4.0 and are limited to non-commercial use. This repository does not include audio recordings, scores or tablature of copyrighted songs.
+The model weights are licensed separately under CC BY-NC 4.0 and are limited to non-commercial use.
+
+The images show a few bars arranged from "I'm Letting Go" by Josh Woodward (CC BY 4.0). This repository contains no recordings, and no scores or tablature of other songs.
