@@ -133,7 +133,7 @@ def test_a_bad_file_or_a_failed_song_stops_no_other(songs, open_queue, tmp_path)
 
     queue = open_queue(fail_first)
 
-    wait_for(lambda: finished_songs(songs) and all(row["title"] != "last" for row in queue.rows()))
+    wait_for(lambda: finished_songs(songs))
     assert [(row["title"], row["problem"][0]) for row in queue.rows()] == [
         ("first", "This song could not be finished"),
         ("words.mp3", "This file cannot be read"),
