@@ -190,9 +190,9 @@ button:active:not(:disabled) {
   width: 36px;
   flex: none;
   padding: 0;
-  background: var(--raise);
 }
 
+header .round,
 .raise {
   background: var(--raise);
 }
@@ -991,6 +991,10 @@ main.check-main {
   gap: 6px;
 }
 
+.chord-buttons {
+  display: contents;
+}
+
 .chord-choices .button {
   min-width: 56px;
   padding: 0 12px;
@@ -1070,6 +1074,14 @@ main.check-main {
   cursor: pointer;
 }
 
+body.check-page .player {
+  position: sticky;
+  bottom: 8px;
+  z-index: 5;
+  border: 1px solid var(--line);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 0.16);
+}
+
 @media (max-width: 700px) {
   .wide {
     display: none !important;
@@ -1147,14 +1159,6 @@ main.check-main {
   .chord-btn {
     height: 52px;
     padding: 0 1px;
-  }
-
-  body.check-page .player {
-    position: sticky;
-    bottom: 6px;
-    z-index: 5;
-    border: 1px solid var(--line);
-    box-shadow: 0 4px 18px rgb(0 0 0 / 0.2);
   }
 
   .key-label {

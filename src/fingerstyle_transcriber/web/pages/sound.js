@@ -70,7 +70,6 @@ function createCheckSound(handlers) {
   let maxPeak = 1;
   let songPeaks = [];
   let loadingPromise = null;
-  let loadingCount = 0;
   let soundLost = false;
 
   let soundMode = "both";
@@ -79,7 +78,11 @@ function createCheckSound(handlers) {
   let playEpoch = 0;
   let zero = 0;
   let melodyIndex = 0;
+  let melodyCursor = 0;
   let chordIndex = 0;
+  let chordCursor = 0;
+  let octavesSignature = "";
+  let chordsSignature = "";
   let recordingSource = null;
   let melodyNodes = new Set();
   let chordNodes = new Set();
@@ -160,6 +163,24 @@ function createCheckSound(handlers) {
     }
     events.sort((a, b) => a.start - b.start);
     chordEvents = events;
+    chordsSignature = events
+      .map((item) => `${item.start.toFixed(4)}:${item.end.toFixed(4)}:${item.pitches.join(",")}`)
+      .join("|");
+  }
+
+  function findActiveIndex(list, cursor) {
+    const index = list.findIndex((item) => item.end > cursor);
+    return index === -1 ? list.length : index;
+  }
+
+  function resetMelodyFrom(cursor) {
+    melodyCursor = cursor;
+    melodyIndex = findActiveIndex(melodyNotes, cursor);
+  }
+
+  function resetChordsFrom(cursor) {
+    chordCursor = cursor;
+    chordIndex = findActiveIndex(chordEvents, cursor);
   }
 
   function scheduleWindow() {
@@ -171,15 +192,26 @@ function createCheckSound(handlers) {
     while (melodyIndex < melodyNotes.length && melodyNotes[melodyIndex].start < horizon) {
       const note = melodyNotes[melodyIndex];
       melodyIndex += 1;
+      const start = Math.max(melodyCursor, note.start);
+      if (note.end <= start) {
+        continue;
+      }
       const pitch = note.pitch + 12 * pageData.parts[note.part].octaves;
-      playNote(pitch, zero + note.start, zero + note.end, melodyGain, melodyNodes);
+      const when = Math.max(context.currentTime + 0.005, zero + start);
+      playNote(pitch, when, Math.max(when + 0.08, zero + note.end), melodyGain, melodyNodes);
     }
     if (chordsEnabled) {
       while (chordIndex < chordEvents.length && chordEvents[chordIndex].start < horizon) {
         const chord = chordEvents[chordIndex];
         chordIndex += 1;
+        const start = Math.max(chordCursor, chord.start);
+        if (chord.end <= start) {
+          continue;
+        }
+        const when = Math.max(context.currentTime + 0.005, zero + start);
+        const until = Math.max(when + 0.08, zero + chord.end);
         for (const pitch of chord.pitches) {
-          playNote(pitch, zero + chord.start, zero + chord.end, chordsGain, chordNodes, 0.12);
+          playNote(pitch, when, until, chordsGain, chordNodes, 0.12);
         }
       }
     }
@@ -230,7 +262,6 @@ function createCheckSound(handlers) {
       return recordingBuffer;
     }
     if (!loadingPromise) {
-      loadingCount += 1;
       handlers.onLoading?.(true);
       const url = pageData.recording;
       loadingPromise = (async () => {
@@ -253,8 +284,7 @@ function createCheckSound(handlers) {
           handlers.onPeaksReady?.();
           return decoded;
         } finally {
-          loadingCount = Math.max(0, loadingCount - 1);
-          handlers.onLoading?.(loadingCount > 0);
+          handlers.onLoading?.(false);
         }
       })();
     }
@@ -264,7 +294,7 @@ function createCheckSound(handlers) {
       loadingPromise = null;
       if (!silent) {
         soundLost = true;
-        handlers.onLost?.("The sound could not be loaded. Is the app still running?");
+        handlers.onLost?.();
       }
       return null;
     }
@@ -295,14 +325,8 @@ function createCheckSound(handlers) {
       recordingSource.connect(recordingGain);
       recordingSource.start(zero + startAt, startAt);
     }
-    melodyIndex = melodyNotes.findIndex((note) => note.start >= startAt);
-    if (melodyIndex === -1) {
-      melodyIndex = melodyNotes.length;
-    }
-    chordIndex = chordEvents.findIndex((chord) => chord.start >= startAt);
-    if (chordIndex === -1) {
-      chordIndex = chordEvents.length;
-    }
+    resetMelodyFrom(startAt);
+    resetChordsFrom(startAt);
     playing = true;
     soundLost = false;
     handlers.onClearLost?.();
@@ -313,9 +337,10 @@ function createCheckSound(handlers) {
   }
 
   function setPage(nextPage) {
-    const oldOctaves = pageData ? pageData.parts.map((part) => part.octaves).join(",") : "";
+    const oldOctaves = octavesSignature;
+    const oldChordsSig = chordsSignature;
     pageData = nextPage;
-    const nextOctaves = nextPage.parts.map((part) => part.octaves).join(",");
+    octavesSignature = nextPage.parts.map((part) => part.octaves).join(",");
     const nextUrl = nextPage.recording ?? null;
     if (nextUrl !== recordingUrl) {
       recordingUrl = nextUrl;
@@ -328,20 +353,14 @@ function createCheckSound(handlers) {
     }
     rebuildEvents();
     if (playing && context) {
-      const nowSong = Math.max(0, context.currentTime - zero);
-      if (oldOctaves !== nextOctaves) {
+      const nowSong = currentSongTime();
+      if (oldOctaves !== octavesSignature) {
         stopNodes(melodyNodes);
-        melodyIndex = melodyNotes.findIndex((note) => note.start >= nowSong);
-        if (melodyIndex === -1) {
-          melodyIndex = melodyNotes.length;
-        }
+        resetMelodyFrom(nowSong);
       }
-      if (chordsEnabled) {
+      if (chordsEnabled && oldChordsSig !== chordsSignature) {
         stopNodes(chordNodes);
-        chordIndex = chordEvents.findIndex((chord) => chord.start >= nowSong);
-        if (chordIndex === -1) {
-          chordIndex = chordEvents.length;
-        }
+        resetChordsFrom(nowSong);
       }
       scheduleWindow();
     }
@@ -361,11 +380,7 @@ function createCheckSound(handlers) {
       stopNodes(chordNodes);
       return;
     }
-    const nowSong = Math.max(0, context.currentTime - zero);
-    chordIndex = chordEvents.findIndex((chord) => chord.start >= nowSong);
-    if (chordIndex === -1) {
-      chordIndex = chordEvents.length;
-    }
+    resetChordsFrom(currentSongTime());
     scheduleWindow();
   }
 

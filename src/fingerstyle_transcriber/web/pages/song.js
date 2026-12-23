@@ -60,15 +60,10 @@ function showSongNotice(element, before, linkText) {
 }
 
 function showSoundLost(isLost) {
-  const lost = document.getElementById("lost");
-  if (!lost) {
-    return;
-  }
   if (isLost) {
-    lost.textContent = "The sound could not be loaded. Is the app still running?";
-    lost.hidden = false;
+    showLost("The sound could not be loaded. Is the app still running?");
   } else {
-    lost.hidden = true;
+    hideLost();
   }
 }
 
@@ -373,12 +368,16 @@ function drawNeckMap(svg, bars, maxFret, height, options = {}) {
 }
 
 function blurMouseClicks(root) {
-  root.addEventListener("click", (event) => {
-    const button = event.target.closest("button");
-    if (button && event.detail > 0) {
-      button.blur();
-    }
-  });
+  root.addEventListener(
+    "click",
+    (event) => {
+      const button = event.target.closest("button");
+      if (button && event.detail > 0) {
+        button.blur();
+      }
+    },
+    { capture: true },
+  );
 }
 
 function listenTransportKeys({ canPlay, canStep, onToggle, onStepBar }) {

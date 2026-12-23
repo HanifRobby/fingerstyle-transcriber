@@ -50,6 +50,24 @@ async function send(path, body) {
   }
 }
 
+const lostMessage =
+  "The program is closed. Start it again, and this page continues by itself.";
+
+function showLost(message = lostMessage) {
+  const lost = document.getElementById("lost");
+  if (lost) {
+    lost.textContent = message;
+    lost.hidden = false;
+  }
+}
+
+function hideLost() {
+  const lost = document.getElementById("lost");
+  if (lost) {
+    lost.hidden = true;
+  }
+}
+
 async function readState(path, show) {
   const lost = document.getElementById("lost");
   try {
@@ -58,13 +76,27 @@ async function readState(path, show) {
       throw new Error(answer.statusText);
     }
     show(await answer.json());
-    lost.hidden = true;
+    hideLost();
+    return true;
   } catch {
     if (lost.hidden) {
-      lost.textContent = "The program is closed. Start it again, and this page continues by itself.";
-      lost.hidden = false;
+      showLost();
     }
+    return false;
   }
+}
+
+function waitUntilBack(path, show) {
+  const poll = async () => {
+    if (document.getElementById("lost").hidden) {
+      return;
+    }
+    if (!document.hidden && (await readState(path, show))) {
+      return;
+    }
+    setTimeout(poll, 1000);
+  };
+  setTimeout(poll, 1000);
 }
 
 function keepReading(path, show) {
