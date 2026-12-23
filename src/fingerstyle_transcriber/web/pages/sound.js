@@ -81,6 +81,7 @@ function createCheckSound(handlers) {
   let melodyCursor = 0;
   let chordIndex = 0;
   let chordCursor = 0;
+  let octavesSignature = "";
   let chordsSignature = "";
   let recordingSource = null;
   let melodyNodes = new Set();
@@ -336,10 +337,10 @@ function createCheckSound(handlers) {
   }
 
   function setPage(nextPage) {
-    const oldOctaves = pageData ? pageData.parts.map((part) => part.octaves).join(",") : "";
+    const oldOctaves = octavesSignature;
     const oldChordsSig = chordsSignature;
     pageData = nextPage;
-    const nextOctaves = nextPage.parts.map((part) => part.octaves).join(",");
+    octavesSignature = nextPage.parts.map((part) => part.octaves).join(",");
     const nextUrl = nextPage.recording ?? null;
     if (nextUrl !== recordingUrl) {
       recordingUrl = nextUrl;
@@ -353,7 +354,7 @@ function createCheckSound(handlers) {
     rebuildEvents();
     if (playing && context) {
       const nowSong = currentSongTime();
-      if (oldOctaves !== nextOctaves) {
+      if (oldOctaves !== octavesSignature) {
         stopNodes(melodyNodes);
         resetMelodyFrom(nowSong);
       }
